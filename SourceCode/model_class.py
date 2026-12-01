@@ -236,11 +236,11 @@ class ModelRun:
             raise ValueError(
                 f"ftt_power_io_mode must be 'mepd' or 'tech_matrix', got {self.ftt_power_io_mode!r}")
         # tech_matrix only: exclude TRAD_COMM=93 to avoid a self-referential feedback loop.
-        self.ftt_tech_matrix_exclude_own_sector = istruefalse(
-            config.get('settings', 'ftt_tech_matrix_exclude_own_sector', fallback='True'))
+        self.ftt_tech_matrix_exclude_own_sector = config.getboolean(
+            'settings', 'ftt_tech_matrix_exclude_own_sector', fallback=True)
         # tech_matrix reads two CEFIO matrices that are generated, not tracked in git (Energy_IO/.gitignore).
         # Stop here, before any heavy loading, and say how to build them.
-        if self.ftt_run and self.ftt_power_io_mode == 'tech_matrix':
+        if self.ftt_p_run and self.ftt_power_io_mode == 'tech_matrix':
             _energy_io_dir = Path('Data/MSET_data/Energy_IO')
             _missing = [f for f in ('A_elec_MSET_FTT_12.csv', 'L_elec_MSET_FTT_12.csv')
                         if not (_energy_io_dir / f).exists()]
