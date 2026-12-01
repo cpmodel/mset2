@@ -15,7 +15,8 @@ import pickle
 
 # MWIY is in mUSD(2023). Convert to th USD 2019, the unit of MSET's investment variables.
 # CPI taken from US Bureau of Labor Statistics, CPI for All Urban Consumers (CPI-U)
-FTT_INVESTMENT_TO_TH_USD = (255.657 / 304.702) * 1000
+USD_2019_TO_USD_2023 = 304.702 / 255.657
+FTT_INVESTMENT_TO_TH_USD = 1000 / USD_2019_TO_USD_2023
 
 def _per_unit_growth(x_t, x_t0, gen_t, gen_t0):
     """Relative change of x per unit of total generation: (x_t/gen_t)/(x_t0/gen_t0) - 1.
@@ -35,6 +36,15 @@ def _per_unit_growth(x_t, x_t0, gen_t, gen_t0):
 def _normalise_t2ti_name(name):
     """Remove a leading numeric label and separator from an FTT technology name."""
     return re.sub(r'^\s*\d+\s*[.\-:]?\s*', '', str(name))
+
+def _validate_ftt_p_scenario(scenario_name):
+    """Ensure that the FTT:Power scenario name is a single, non-empty string."""
+    if not scenario_name:
+        raise ValueError("The 'ftt_p_scenario' setting must not be empty when FTT:Power is enabled.")
+    if ',' in scenario_name:
+        raise ValueError("MSET-coupled FTT:Power supports one scenario; do not use a comma-separated list.")
+
+
 
 def ftt_investment_by_mrio_sector(ftt_model, ftt_yr_idx):
     """
@@ -98,8 +108,12 @@ def set_electricity_demand(ftt_model, ener_base, ftt_yr_idx, region_codes):
 def set_fuel_price_changes(self, year, ftt_model, IO_model,
                             n_regions, n_techs, region_codes):
     """Set trade-weighted fuel-price changes on the FTT model after 2019.
-
-    The signal is consumed by FTT only when FPIX is present in its variables.
+    
+    Limitations:
+        - Nuclear receives no fuel-price change: its fuel sector (29) is not in
+          ftt_to_mindset_fuels.csv, so no trade flows are selected for it.
+        - Exporter prices are weighted by the fuel purchases of all sectors in
+          the importing region, not only those of the power sector (93).
 
     Args:
         self: MSET model providing price changes through its variable table.
@@ -112,10 +126,8 @@ def set_fuel_price_changes(self, year, ftt_model, IO_model,
 
     """
 
-    # fuel_price_index_change is stored on the model object (_mset_fuel_price_index_change)
-    # rather than in the FTT input dict, so no change to FTT_Standalone's VariableListing.csv
-    # is needed. model_class.py converts _mset_fuel_price_index_change to FPIX and injects it
-    # into variables before calling ftt_p_solve each year.
+    # fuel_price_index_change is stored on the model object (_mset_fuel_price_index_change).
+    # model_class.py accumulates it into the cumulative FPIX before calling ftt_p_solve each year.
     if year > 2019:
         # Assess price changes by FTT fuels.
         # delta_price_yoy contains year-on-year price changes.
@@ -129,11 +141,12 @@ def set_fuel_price_changes(self, year, ftt_model, IO_model,
         fuel_price_changes_by_exporter = domestic_price_changes.loc[
             domestic_price_changes.PROD_COMM.isin(ftt_model.ftt_tech_converter.PROD_COMM)
         ].copy()
+        # Match each fuel trade to the exporter's price change for that same fuel.
         merged_fuel_prices = pd.merge(
             fuel_trade_flows.reset_index(),
             fuel_price_changes_by_exporter,
-            left_on='REG_exp',
-            right_on='REG_imp',
+            left_on=['REG_exp', 'TRAD_COMM'],
+            right_on=['REG_imp', 'PROD_COMM'],
             how='inner',
             suffixes=('', '_y')
         )
@@ -143,8 +156,10 @@ def set_fuel_price_changes(self, year, ftt_model, IO_model,
 
         for tech, sectors in ftt_model.ftt_tech_converter.groupby('T2TI'):
             sector_price_changes = merged_fuel_prices.loc[
-                merged_fuel_prices.PROD_COMM.isin(sectors.PROD_COMM)
+                merged_fuel_prices.TRAD_COMM.isin(sectors.PROD_COMM)
             ]
+            if sector_price_changes.empty:
+                continue  # No traded fuel mapped to this technology; its change stays 0
             weighted_price_change = (
                 sector_price_changes.groupby("REG_imp", group_keys=False, dropna=False)
                 .apply(
@@ -176,8 +191,7 @@ def set_carbon_prices(ftt_model, Scenario, n_regions, n_techs, region_codes):
         region_codes (list): FTT region codes in output-array order.
     """
 
-    # Carbon price: per-(region, technology) ctax in EUR2015/tCO2.
-    # model_class.solve_year() applies the EUR2015→USD2013 conversion using current-year FTT exchange-rate variables.
+    # Carbon price: per-(region, technology) ctax in USD 2019/tCO2, converted to USD 2023.
     power_carbon_prices = Scenario.tax_rate.loc[Scenario.tax_rate.PROD_COMM == 93].copy()
     reppx_array = np.zeros((n_regions, n_techs, 1))
     # Fuel-to-technology index mapping is cached on ftt_model at init (model_class.py); static across years.
@@ -190,6 +204,7 @@ def set_carbon_prices(ftt_model, Scenario, n_regions, n_techs, region_codes):
         if len(sector_carbon_prices) == 0:
             continue
         avg_carbon_price_by_region = sector_carbon_prices.groupby('REG_imp')['ctax'].mean()
+        avg_carbon_price_by_region = avg_carbon_price_by_region * USD_2019_TO_USD_2023
         for technology_idx in ftt_model.fuel_to_tech_idxs[fuel_type]:
             for region_idx, region_code in enumerate(region_codes):
                 if region_code in avg_carbon_price_by_region.index:

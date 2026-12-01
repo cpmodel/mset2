@@ -62,7 +62,7 @@ the stage for the next period.
 
 ### FTT coupling
 
-MSET can be coupled with [Future Technology Transformation (FTT)](https://github.com/cpmodel/FTT_StandAlone). To enable the power-sector coupling, set `ftt_run = True` in the MSET `.ini` file used for the run.
+MSET can be coupled with [Future Technology Transformation (FTT)](https://github.com/cpmodel/FTT_StandAlone). To enable the power-sector coupling, set `ftt_p_run = True` in the MSET `.ini` file used for the run.
 
 - **MSET → FTT:Power:** MSET passes electricity demand and the power-sector carbon tax. Fuel-price changes are not currently consumed by FTT; other policy assumptions are specified in FTT’s own inputs.
 - **FTT:Power → MSET:** FTT’s generation mix feeds into MSET’s electricity-sector input–output coefficients. In `tech_matrix` mode, it also affects electricity-sector employment; `mepd` mode adjusts mapped fuel inputs only. FTT investment contributes to MSET investment demand.

@@ -98,7 +98,6 @@ import warnings
 #endregion
 
 
-
 class ModelRun:
     """
     Class to run the MINDSET model.
@@ -197,8 +196,6 @@ class ModelRun:
     
     def __init__(self):
 
-        istruefalse = lambda x: True if x == 'True' else False
-
         # read in the arguments here
         self.settingsini = False
         if len(sys.argv) > 1:
@@ -217,16 +214,21 @@ class ModelRun:
         # define years to run the model for
         self.years = np.arange(self.model_start, self.model_end + 1)
         # ! keep TRUE unless want to turn-off within year iter
-        self.SWITCH_WITHIN_YEAR_LOOP = bool(config.get('settings', 'SWITCH_WITHIN_YEAR_LOOP'))
-        self.mrio_inverse_recalculate = bool(config.get('settings', 'mrio_inverse_recalculate'))
+        self.SWITCH_WITHIN_YEAR_LOOP = config.getboolean('settings', 'SWITCH_WITHIN_YEAR_LOOP')
+        self.mrio_inverse_recalculate = config.getboolean('settings', 'mrio_inverse_recalculate')
         # TODO these are possibilities to store tax_incidence or dL_ener in file if they are not changing between scenarios
         # TODO these are NOT currently used
         self.tax_incidence_file = str(config.get('settings', 'tax_incidence_file'))    
         self.dL_ener_file = str(config.get('settings', 'dL_ener_file')) 
         # TODO check whether / how this is still relevant?
         self.bta = int(config.get('settings', 'bta'))
-        self.CALIBRATING = istruefalse(config.get('settings', 'CALIBRATING'))
-        self.ftt_run = istruefalse(config.get('settings', 'ftt_run'))
+        self.CALIBRATING = config.getboolean('settings', 'CALIBRATING')
+        self.ftt_p_run = config.getboolean('settings', 'ftt_p_run')
+        self.ftt_p_scenario = config.get('settings', 'ftt_p_scenario',
+                                         fallback='S0').strip()
+        # The year from which FTT investment is added to MSET investment.
+        self.ftt_p_inv_start = int(config.get('settings', 'ftt_p_inv_start', 
+                                              fallback='2026'))
         # FTT->MSET IO channel: 'tech_matrix' (default; CEFIO matrix, every commodity touched,
         # plus employment coupling) or 'mepd' (fuel commodities only). Both keys are optional.
         self.ftt_power_io_mode = config.get('settings', 'ftt_power_io_mode', fallback='tech_matrix')
@@ -250,14 +252,13 @@ class ModelRun:
                     "(it downloads the CEFIO table from figshare if src/2018CEFIO_166.xlsx is missing, and needs "
                     "Data/GLORIA_db/IND_sparse.pkl, or add --even-split). "
                     "Alternatively set ftt_power_io_mode = mepd in the .ini.")
-
         self.COND_LABOR = int(config.get('settings','COND_LABOR')) / 100
         self.COND_TAX = int(config.get('settings','COND_TAX')) / 100
         self.COND_TRADE = int(config.get('settings','COND_TRADE')) / 100
         self.COND_PRICE = int(config.get('settings','COND_PRICE')) / 100
         self.ITER_MAX = int(config.get('settings','ITER_MAX'))
 
-        self.WRITE_AT_END = bool(config.get('settings', 'WRITE_AT_END'))
+        self.WRITE_AT_END = config.getboolean('settings', 'WRITE_AT_END')
         
         self.ftt_model = None
 
@@ -361,21 +362,30 @@ class ModelRun:
                         .rename(columns={'target-sector':'PROD_COMM','target-country-iso3':'REG_imp'}).drop(columns=['target-country'])
         
         
-
-        
         #endregion
         #endregion
         
         #%%
         # Setup FTT:Power
 
-        if self.ftt_run:
-            from SourceCode.ftt_power import run_ftt_year, ftt_investment_by_mrio_sector, FTT_INVESTMENT_TO_TH_USD
+        if self.ftt_p_run:
+            from SourceCode.ftt_power import _validate_ftt_p_scenario, run_ftt_year, ftt_investment_by_mrio_sector, FTT_INVESTMENT_TO_TH_USD
             from MINDSET_FTT_Power.SourceCode.model_class import ModelRun as ftt
+            _validate_ftt_p_scenario(self.ftt_p_scenario)
             self._run_ftt_year = run_ftt_year
 
             # Instantiate the run
-            self.ftt_model = ftt(model_end=self.model_end)
+            self.ftt_model = ftt(
+                model_end=self.model_end,
+                scenario=self.ftt_p_scenario,
+            )
+
+            _ftt_not_in_mset = [r for r in self.ftt_model.titles['RTI_short'] if r not in self.EXOG_VARS.R_list]
+            if _ftt_not_in_mset:
+                raise ValueError(
+                    f"FTT regions {_ftt_not_in_mset} are not MSET regions (EXOG_VARS.R). "
+                    "Their FTT signal would be dropped silently; check the region aggregation of the FTT inputs "
+                    "against MSET's (see MINDSET_FTT_Power/Utilities/titles).")
 
             _ftt_not_in_mset = [r for r in self.ftt_model.titles['RTI_short'] if r not in self.EXOG_VARS.R_list]
             if _ftt_not_in_mset:
@@ -1120,7 +1130,7 @@ class ModelRun:
         energy_change = ener_base
         
     
-        if self.ftt_run:
+        if self.ftt_p_run:
             ## FTT: Power
             ftt_model = self._run_ftt_year(self, year, ftt_model, Scenario, ener_base,
                                            IO_model, self.model_start, self.model_end)
@@ -1578,8 +1588,8 @@ class ModelRun:
         # ^ INDUCED INVESTMENT
         # ^ induced investment is lagged one year, i.e. only appears in the year following it's being induced
         # Final demand from investment for capital good in next year
-        if self.ftt_run:
-            if year > 2025:
+        if self.ftt_p_run:
+            if year >= self.ftt_p_inv_start:
                 # Add FTT investment final demand here, but first regionally distribute investment
                 # Use the distribution from INV_model.investment_induced in the electricity sector to share 
                 # capital goods across REG_exp
@@ -1644,9 +1654,9 @@ class ModelRun:
         # investment['dk'] = investment['dk_induced'] + investment['dk_exog'] + investment['dk_recyc'] + investment['dk_base'] # NOT USED
         investment['dk_base_new'] = investment['dk_induced'] + investment['dk_base'] + investment['dk_recyc']
         # investment in the period that we need to add to capital stock
-        if self.ftt_run:
+        if self.ftt_p_run:
             # if (ftt_model.investment[year - 1].sum() > 0):
-            if year > 2025:
+            if year >= self.ftt_p_inv_start:
                 # Set electricity sector investment to 0, final demand of elec investment is added to induced investment
                 electr_investment = investment.loc[investment.PROD_COMM == 93, 'dk_base_new'].copy()
                 investment.loc[investment.PROD_COMM == 93, 'dk_base_new'] = 0
@@ -1769,9 +1779,9 @@ class ModelRun:
         print("--- 4.2.7 DYNAMICS - Govt: %s seconds ---" % round(time.time() - module_time, 1))
     
         # Add FTT investment to investment variable and its lag here
-        if self.ftt_run:
+        if self.ftt_p_run:
             # if ftt_model.investment[year - 1].sum() > 0:
-            if year > 2025:
+            if year >= self.ftt_p_inv_start:
                 # Investment from previous year
                 electr_investment0 = self.V.read_var('dk_base', year, as_df=True, indexed=True)
                 electr_investment0 = electr_investment0.reset_index().loc[electr_investment0.reset_index().PROD_COMM == 93]
