@@ -27,7 +27,8 @@ from numba import njit
 from MINDSET_FTT_Power.SourceCode.support.debug_messages import input_functions_message
 
 #@njit(nopython=False)
-def load_data(titles, dimensions, timeline, scenarios, ftt_modules, forstart):
+def load_data(titles, dimensions, timeline, scenarios, ftt_modules, forstart,
+              data_root='MINDSET_FTT_Power'):
     """
     Load all model data for all variables and all years.
 
@@ -83,18 +84,33 @@ def load_data(titles, dimensions, timeline, scenarios, ftt_modules, forstart):
     for scen in data:
         if scen != 'S0':
             data[scen] = copy.deepcopy(data['S0'])
-            scenario_directory = os.path.join('MINDSET_FTT_Power', 'Inputs', scen)
-            if not os.path.isdir(scenario_directory):
+        scenario_directory = os.path.join(data_root, 'Inputs', scen)
+        scenario_has_csvs = any(
+            os.path.isdir(module_directory) and any(
+                filename.lower().endswith('.csv')
+                for filename in os.listdir(module_directory)
+            )
+            for module_directory in (
+                os.path.join(scenario_directory, module) for module in modules_enabled
+            )
+        )
+        if not scenario_has_csvs:
+            if scen == 'S0':
                 logging.getLogger(__name__).warning(
-                    "FTT:Power scenario '%s' has no input directory; using S0 inputs.",
-                    scen,
+                    "FTT baseline scenario 'S0' has no input CSVs under '%s'; input arrays remain at defaults.",
+                    scenario_directory,
+                )
+            else:
+                logging.getLogger(__name__).warning(
+                    "FTT scenario '%s' has no input CSVs under '%s'; using S0 inputs.",
+                    scen, scenario_directory,
                 )
 
 
         for ftt in modules_enabled:
 
             # Start reading csv files
-            directory = os.path.join('MINDSET_FTT_Power', 'Inputs', scen, ftt)
+            directory = os.path.join(data_root, 'Inputs', scen, ftt)
 
             # Check if the directory exists (skipping General for some scenarios)
             if not os.path.isdir(directory):
@@ -235,12 +251,17 @@ def load_data(titles, dimensions, timeline, scenarios, ftt_modules, forstart):
                                 raise(e)
 
                         # If there is no third dimension
-                        elif dims_length[2] == 1:
+                        # Exception (as in FTT_StandAlone): SectorCouplingAssumps has dims
+                        # (NA, SCA, NA, NA), no TIME; it falls through to the no-time handler below.
+                        elif dims_length[2] == 1 and var != 'SectorCouplingAssumps':
                             try:
                                 data[scen][var][0, :, 0, var_tl_inds[0]:var_tl_inds[-1]+1] = read.iloc[:][var_tl_fit]
                             except (IndexError, ValueError) as e:
                                 input_functions_message(scen, var, dims, read, timeline=var_tl_fit)
                                 raise(e)
+                            except KeyError:
+                                # Files whose year columns do not match (non-TIME variables)
+                                pass
 
                         # If there is no time dimension (fourth dimension)
                         elif dims_length[3] == 1:
