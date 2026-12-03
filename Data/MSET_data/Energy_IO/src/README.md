@@ -1,7 +1,7 @@
 # Energy_IO: CEFIO technology matrices for the FTT:Power coupling
 
 Technology-specific input and labour coefficients for electricity generation, used by
-`ftt_power_io_mode = tech_matrix` (`SourceCode/ftt_power.py`). Built from **Liang et al. (2023),
+`ftt_p_io_mode = tech_matrix` (`SourceCode/ftt_power.py`). Built from **Liang et al. (2023),
 *2018 Chinese Electricity-focused Input-Output Table* (CEFIO), 166 x 166, producer prices, with 12
 electricity technologies (S100-S111)**. Data: https://doi.org/10.6084/m9.figshare.20456868 (CC BY 4.0).
 

@@ -310,7 +310,7 @@ def apply_fuel_demand_feedback(self, year, ftt_model, ftt_yr_idx,
     # Defer the FTT->MSET fuel-mix signal to ftt_model; initiate_modules.py
     # applies it in the following year. The first FTT transition is skipped:
     # t-1 is FTT's init state, not a real observation.
-    _io_mode = ftt_model.ftt_power_io_mode
+    _io_mode = ftt_model.ftt_p_io_mode
 
     if ftt_yr_idx == 1:
         ftt_model._mset_pending_fuel_io_impact = None
