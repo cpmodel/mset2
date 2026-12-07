@@ -22,6 +22,7 @@ from tqdm import tqdm
 
 from ftt_source.paths import set_paths
 from ftt_source.Power.ftt_p_main import solve as ftt_p_solve, build_power_settings
+from ftt_source.Transport.ftt_tr_main import solve as ftt_tr_solve
 
 from ftt_source.support.data_loading import load_data
 from ftt_source.support.titles_functions import load_titles
@@ -41,6 +42,9 @@ class ModelRun:
 
         - `FTT: Power <ftt_p_main.html>`__
             Power generation FTT module
+
+        - `FTT: Transport <ftt_tr_main.html>`__
+            Transport FTT module
 
 
         Support functions:
@@ -85,16 +89,21 @@ class ModelRun:
 
     """
 
-    def __init__(self, model_end, scenario):
+    def __init__(self, model_end, scenario, settings_path=None):
         """ Instantiate model run object
-
-        model_end: int. Final year of the run, supplied by MSET scenario file
-        so that both models share the same timeline.
+        Args:
+            model_end: int. Final year of the run, supplied by MSET scenario file
+            so that both models share the same timeline.
+            
+            settings_path: alternative settings file (e.g. a Transport-only run at native 71
+            regions). Its optional `data_root` key points at a folder holding its own
+            Inputs/ and Utilities/titles/; without it the run uses MINDSET_FTT_Power itself.
+     
         """
 
         # Attributes given in settings.ini file
-        _mindset_root = Path(__file__).parents[1]
-        _settings_ini = str(_mindset_root / 'settings.ini')
+        _mset_root = Path(__file__).parents[1]
+        _settings_ini = str(settings_path) if settings_path else str(_mset_root / 'settings.ini')
         config = configparser.ConfigParser()
         config.read(_settings_ini)
         self.name = config.get('settings', 'name')
@@ -108,27 +117,60 @@ class ModelRun:
         self.ftt_modules = config.get('settings', 'enable_modules')
         self.scenarios = scenario
 
-        # Point FTT_Standalone at MINDSET's Utilities and settings (once at startup)
-        set_paths(inputs_path=_mindset_root / 'Inputs', utilities_path=_mindset_root / 'Utilities')
+        # Point FTT_Standalone at this run's Utilities and settings. ftt_source.paths is global,
+        # so solve_year() re-applies it when several runs (e.g. Power at 10 regions, Transport
+        # at 71) coexist.
+        self.data_root = config.get('settings', 'data_root', fallback=None)
+        data_root = Path(self.data_root) if self.data_root else _mset_root
+        modules = [module.strip() for module in self.ftt_modules.split(',') if module.strip()]
+        for module in modules + ['General']:
+            input_dir = data_root / 'Inputs' / 'S0' / module
+            if not input_dir.is_dir() or not any(input_dir.glob('*.csv')):
+                raise FileNotFoundError(f"FTT baseline input CSVs not found in {input_dir}")
+        self._utilities_path = data_root / 'Utilities'
+        set_paths(inputs_path=data_root / 'Inputs', utilities_path=self._utilities_path)
         self.ftt_settings_path = _settings_ini
+        self.carbon_price_conv_factor = config.getfloat(
+            'settings', 'carbon_price_conv_factor', fallback=1.0)
 
         # Load classification titles
         self.titles = load_titles()
-        self.power_settings = build_power_settings(self.titles, config)
+        self.power_settings = (build_power_settings(self.titles, config)
+                               if "FTT-P" in self.ftt_modules else None)
 
         # Load variable dimensions
         self.dims, self.histend, self.domain, self.forstart, self.units = load_dims()
 
-        # Retrieve inputs; scenarios without input files fall back to S0
+        # Retrieve inputs : C2TI size must match the CSV files at this point
         self.input = load_data(self.titles, self.dims, self.timeline,
-                               scenario, self.ftt_modules, self.forstart)
+                                    self.scenarios, self.ftt_modules,
+                                    self.forstart)
         if scenario not in self.input:
             logging.getLogger(__name__).warning(
-                "FTT:Power scenario '%s' has no input files; using S0 inputs.", scenario,
+                "FTT scenario '%s' has no input files; using S0 inputs.", scenario,
             )
             self.input[scenario] = {
                 var: values.copy() for var, values in self.input['S0'].items()
             }
+
+        # After loading, extend BCET and C2TI so FTT_Standalone's ftt_p_lcoe can find
+        # '22 Gamma' (index 21) and '23 Value factor' (index 22) by name.
+        # The CSV data ends at '21 Gamma ($/MWh)' (index 20); we copy it to column 21
+        # and default Value factor to 1.0 for all technologies.
+        c2ti_list = list(self.titles['C2TI'])
+        gamma_col = c2ti_list.index('21 Gamma ($/MWh)') if '21 Gamma ($/MWh)' in c2ti_list else None  # index 20
+        new_entries = [e for e in ('22 Gamma', '23 Value factor') if e not in c2ti_list] if gamma_col is not None else []
+        if new_entries:
+            n_extra = len(new_entries)
+            for scen in self.input:
+                bcet = self.input[scen]['BCET']
+                extra = np.ones((bcet.shape[0], bcet.shape[1], n_extra))
+                extra[:, :, 0] = bcet[:, :, gamma_col]
+                # '23 Value factor' stays 1.0
+                self.input[scen]['BCET'] = np.concatenate([bcet, extra], axis=2)
+            c2ti_list.extend(new_entries)
+            self.titles['C2TI'] = tuple(c2ti_list)
+
 
         # Initialize remaining attributes
         self.variables = {}
@@ -147,6 +189,12 @@ class ModelRun:
         # _fpix_carry accumulates the cumulative price index across years.
         self._mset_fuel_price_index_change = None
         self._fpix_carry = np.ones((len(self.titles['RTI']), len(self.titles['T2TI'])))
+
+        # FTT:Transport coupling state (MSET-coupled mode only), written by ftt_transport.py
+        # before each solve_year() and consumed there:
+        #   'CO2taxTr': (n_reg,) carbon price in USD/tCO2, or None
+        #   'fuel_price_index' and 'fuel_price_factor': (n_reg, n_vehicle)
+        self._mset_tr = None
 
     def run(self):
         """ Solve model run and save results """
@@ -199,7 +247,15 @@ class ModelRun:
         tl = self.timeline
 
         # define modules list in for possible setting.ini selection
-        modules_list = ["FTT-P"]
+        modules_list = ["FTT-P", "FTT-Tr"]
+
+        set_paths(utilities_path=self._utilities_path)
+
+        # Demand-side modules first, as in FTT_Standalone's own orchestrator.
+        if "FTT-Tr" in self.ftt_modules:
+            variables, time_lags = self._apply_mset_tr_signals(variables, time_lags)
+            variables = ftt_tr_solve(variables, time_lags, self.titles, self.histend,
+                                     tl[y], self.domain)
 
         if "FTT-P" in self.ftt_modules:
 
@@ -243,6 +299,24 @@ class ModelRun:
                 target[tuple(index)] = values
             else:
                 target[...] = values
+
+    def _apply_mset_tr_signals(self, variables, time_lags):
+        """Apply MSET's carbon price and vehicle fuel-cost changes once."""
+        sig, self._mset_tr = self._mset_tr, None
+        if not sig:
+            return variables, time_lags
+        if sig.get('CO2taxTr') is not None:
+            variables['CO2taxTr'] = sig['CO2taxTr'].copy()
+        if 'fuel_price_factor' in sig:
+            time_lags = time_lags.copy()
+            # FTT may use either current input costs or the previous year's costs.
+            for target, factor in ((variables, sig['fuel_price_index']),
+                                   (time_lags, sig['fuel_price_factor'])):
+                target['BTTC'] = target['BTTC'].copy()
+                for name in ('3 fuel cost (USD/km)', '4 std fuel cost'):
+                    column = self.titles['C3TI'].index(name)
+                    target['BTTC'][:, :, column] *= factor
+        return variables, time_lags
 
     def update(self, year, y, scenario):
         """ Update model variables for a new year of solution """

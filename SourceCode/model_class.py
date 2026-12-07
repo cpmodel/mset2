@@ -57,7 +57,6 @@ import gc
 import re
 import pickle
 import dill
-from pathlib import Path
 import json
 import datetime
 import configparser
@@ -223,12 +222,22 @@ class ModelRun:
         # TODO check whether / how this is still relevant?
         self.bta = int(config.get('settings', 'bta'))
         self.CALIBRATING = config.getboolean('settings', 'CALIBRATING')
-        self.ftt_p_run = config.getboolean('settings', 'ftt_p_run')
+        self.ftt_p_run = config.getboolean('settings', 'ftt_p_run', fallback=False)
         self.ftt_p_scenario = config.get('settings', 'ftt_p_scenario',
                                          fallback='S0').strip()
         # The year from which FTT investment is added to MSET investment.
         self.ftt_p_inv_start = int(config.get('settings', 'ftt_p_inv_start', 
                                               fallback='2026'))
+        # FTT:Transport, run at its own regions and coupled through a live region map
+        # (SourceCode/ftt_transport.py). All optional; off by default.
+        self.ftt_tr_run = config.getboolean('settings', 'ftt_tr_run', fallback=False)
+        self.ftt_tr_scenario = config.get('settings', 'ftt_tr_scenario',
+                                           fallback='S0').strip()
+        self.ftt_tr_settings = config.get('settings', 'ftt_tr_settings', fallback='MINDSET_FTT_Power/settings_transport.ini')
+        self.ftt_tr_region_mode = config.get('settings', 'ftt_tr_region_mode', fallback='crosswalk')  # crosswalk | identity
+        self.ftt_tr_crosswalk = config.get('settings', 'ftt_tr_crosswalk', fallback='MINDSET_FTT_Power/Utilities/ftt71_to_ipcc10_crosswalk.csv')
+        self.ftt_tr_couple_household_energy = config.getboolean('settings', 'ftt_tr_couple_household_energy', fallback=True)
+
         self.COND_LABOR = int(config.get('settings','COND_LABOR')) / 100
         self.COND_TAX = int(config.get('settings','COND_TAX')) / 100
         self.COND_TRADE = int(config.get('settings','COND_TRADE')) / 100
@@ -237,7 +246,9 @@ class ModelRun:
 
         self.WRITE_AT_END = config.getboolean('settings', 'WRITE_AT_END')
         
+        # ftt_model is updated within the setup_ftt functions
         self.ftt_model = None
+        self.ftt_tr_model = None
 
         # TODO move it from here
         self.cost_curve_employment = [24,25,26]
@@ -343,41 +354,14 @@ class ModelRun:
         #endregion
         
         #%%
-        # Setup FTT:Power
-
+        # Set up FTT models and solve their pre-MSET years.
         if self.ftt_p_run:
-            from SourceCode.ftt_power import _validate_ftt_p_scenario, run_ftt_year, ftt_investment_by_mrio_sector, FTT_INVESTMENT_TO_TH_USD
-            from MINDSET_FTT_Power.SourceCode.model_class import ModelRun as ftt
-            _validate_ftt_p_scenario(self.ftt_p_scenario)
-            self._run_ftt_year = run_ftt_year
+            from SourceCode.ftt_power import setup_ftt_power
+            setup_ftt_power(self)
 
-            # Instantiate the run
-            self.ftt_model = ftt(
-                model_end=self.model_end,
-                scenario=self.ftt_p_scenario,
-            )
-
-            # Call solve_year method for each year while MINDSET is not started
-            self.ftt_model.ftt_start = min(self.ftt_model.timeline)
-            mindset_start = min(self.years)
-            setup_years = np.arange(self.ftt_model.ftt_start, mindset_start)
-            self.ftt_model.ftt_fuel_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_fuels.csv')
-            self.ftt_model.ftt_tech_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_technology.csv')
-            self.ftt_model.ftt_inv_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_technology_investment_converter.csv')
-            self.ftt_model.ftt_inv_converter = self.ftt_model.ftt_inv_converter.set_index('PROD_COMM')
-            self.ftt_model.investment = dict()
-
-            for y, year in enumerate(setup_years):
-                # Solve year
-                self.ftt_model.variables, self.ftt_model.lags = self.ftt_model.solve_year(year, y, self.ftt_model.scenarios)
-
-                # Populate output container
-                self.ftt_model.store_output(y, self.ftt_model.scenarios)
-
-                # Assess investment
-                self.ftt_model.investment[year] = ftt_investment_by_mrio_sector(self.ftt_model, y)
-                # Convert mUSD 2023 to th USD 2019 (MSET investment units)
-                self.ftt_model.investment[year] = self.ftt_model.investment[year] * FTT_INVESTMENT_TO_TH_USD
+        if self.ftt_tr_run:
+            from SourceCode.ftt_transport import setup_ftt_transport
+            setup_ftt_transport(self)
 
 
         #%%
@@ -1061,8 +1045,14 @@ class ModelRun:
     
         if self.ftt_p_run:
             ## FTT: Power
-            ftt_model = self._run_ftt_year(self, year, ftt_model, Scenario, ener_base,
-                                           IO_model, self.model_start, self.model_end)
+            from SourceCode.ftt_power import solve_year_ftt_power
+            ftt_model = solve_year_ftt_power(self, year, ftt_model, Scenario, ener_base,
+                                             IO_model, self.model_start, self.model_end)
+
+        if self.ftt_tr_run:
+            ## FTT: Transport (own FTT run; its effect on households is applied later, on household_consumption)
+            from SourceCode.ftt_transport import solve_year_ftt_transport
+            solve_year_ftt_transport(self, year, Scenario)
                 
         ## EMISSIONS
     
@@ -1220,6 +1210,12 @@ class ModelRun:
         
         # ! NO NEGATIVE VALUES
         dyn_hh_cons['VIPA'] = dyn_hh_cons['VIPA'].apply(lambda x: x if x > 0.0 else 0.0) 
+
+        if self.ftt_tr_run:
+            from SourceCode.ftt_transport import apply_household_consumption, export_ftt_transport_results
+            dyn_hh_cons = apply_household_consumption(self, year, dyn_hh_cons)
+            if self.ftt_tr_model is not None and year == self.model_end:
+                export_ftt_transport_results(self.ftt_tr_model)
         self.V.write_var('household_consumption', year, dyn_hh_cons.reset_index().rename(columns={'VIPA':'household_consumption'}), from_df=True)
     
         print("--- 4.2.2 DYNAMICS - consumption: %s seconds ---" % round(time.time() - module_time, 1))
