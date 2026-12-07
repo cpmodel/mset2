@@ -15,8 +15,8 @@ Hooks, wired in SourceCode/model_class.py (all behind ftt_tr_run = True):
 
 MSET -> FTT-Tr (before solving):
     CO2taxTr   household carbon price on the transport fuels, broadcast to FTT regions
-    PFRM/PFRE  cumulative household fuel-price index (year-on-year, like FPIX for Power),
-               broadcast to FTT regions, applied to FTT-Tr's own E3ME fuel prices
+    BTTC       household fuel-price changes mapped to vehicle fuel costs using TJET
+               fuel-use shares; these are an approximation of cost shares
 FTT-Tr -> MSET (after solving):
     TJEF       collapsed live (sum over FTT regions per MSET region); its year-on-year growth
                replaces MSET's own growth for the transport share of household consumption of
@@ -78,7 +78,7 @@ def setup_ftt_transport(mset):
     price_mapping = pd.read_csv(UTILITIES_DIR / 'ftt_tr_fuel_price_mapping.csv').dropna(subset=['TRAD_COMM'])
     price_mapping['TRAD_COMM'] = price_mapping['TRAD_COMM'].astype(int)
     ftt_model.price_map = price_mapping
-    ftt_model.price_index = {variable: np.ones(len(ftt_region_codes)) for variable in price_mapping['PFR_var']}
+    ftt_model.fuel_price_index = np.ones((len(ftt_region_codes), len(ftt_model.titles['VTTI'])))
     ftt_model.signals = {}
     ftt_model.couple_household_energy = mset.ftt_tr_couple_household_energy
 
@@ -94,13 +94,13 @@ def _active_regions(ftt_model, year):
     """Identify FTT regions with fleet data that are simulated in the given year."""
     scenario_inputs = ftt_model.input[ftt_model.scenarios]
     ftt_yr_idx = year - ftt_model.ftt_start
-    return (scenario_inputs['RFLT'][:, 0, 0, ftt_yr_idx] > 0) & (scenario_inputs['TDA1'][:, 0, 0, 0] < year)
+    return (scenario_inputs['RFLT'][:, ftt_yr_idx] > 0) & (scenario_inputs['TDA1'] < year)
 
 
 def _report_coverage(ftt_model, year):
     """Print the share of mapped FTT regions with fleet data for each MSET region."""
     region_map = ftt_model.region_map
-    has_fleet_data = ftt_model.input[ftt_model.scenarios]['RFLT'][:, 0, 0, year - ftt_model.ftt_start] > 0
+    has_fleet_data = ftt_model.input[ftt_model.scenarios]['RFLT'][:, year - ftt_model.ftt_start] > 0
     mapped_regions = region_map.collapse_sum(np.ones(len(region_map.ftt_codes)))
     mapped_regions_with_data = region_map.collapse_sum(has_fleet_data.astype(float))
     regions_without_data = [code for code, has_data in zip(region_map.ftt_codes, has_fleet_data) if not has_data]
@@ -134,7 +134,7 @@ def solve_year_ftt_transport(mset, year, Scenario):
 
 
 def _mset_to_ftt(mset, ftt_model, year, Scenario):
-    """Map MSET household carbon prices and fuel-price indices to FTT regions.
+    """Map MSET household carbon prices and fuel-price changes to FTT regions.
 
     Args:
         mset: MSET model providing prices and household consumption.
@@ -146,7 +146,7 @@ def _mset_to_ftt(mset, ftt_model, year, Scenario):
         dict: Carbon-price and fuel-price-index signals for the FTT solver.
     """
     region_map = ftt_model.region_map
-    signals = {'CO2taxTr': None, 'fuel_price_index': {}}
+    signals = {'CO2taxTr': None}
 
     # Carbon price: household (FD_1) tax rate on the transport fuel commodities, USD/tCO2.
     tax_rates = Scenario.tax_rate
@@ -157,19 +157,23 @@ def _mset_to_ftt(mset, ftt_model, year, Scenario):
         carbon_price_by_region = household_tax_rates.groupby('REG_imp')['ctax'].mean()
         signals['CO2taxTr'] = region_map.broadcast(carbon_price_by_region) * ftt_model.carbon_price_conv_factor
 
-    # Fuel-price index: cumulative product of MSET's year-on-year commodity price change, kept
-    # per FTT region and applied to FTT-Tr's own E3ME fuel prices (as FPIX is for Power).
+    # TJET's fuel-use shares approximate the fuel-cost shares of each vehicle.
     if year > mset.model_start:
         price_changes = mset.V.read_var('delta_price_yoy', year, as_df=True).rename(
             columns={'delta_price_yoy': 'dp'})
         household_consumption = mset.V.read_var('household_consumption', year - 1, as_df=True)
+        fuel_change = np.zeros_like(ftt_model.fuel_price_index)
+        fuel_shares = ftt_model.input[ftt_model.scenarios]['TJET']
         for _, row in ftt_model.price_map.iterrows():
-            price_variable, commodity = row['PFR_var'], int(row['TRAD_COMM'])
-            signals['fuel_price_index'][price_variable] = ftt_model.price_index[price_variable].copy()
+            commodity = int(row['TRAD_COMM'])
             price_change = _household_price_change(price_changes, household_consumption, commodity)
-            ftt_model.price_index[price_variable] = (
-                ftt_model.price_index[price_variable] * (1.0 + region_map.broadcast(price_change))
-            )
+            fuels = ftt_model.fuel_map.loc[ftt_model.fuel_map['TRAD_COMM'] == commodity, 'JTI']
+            fuel_indices = [ftt_model.titles['JTI'].index(fuel) for fuel in fuels]
+            shares = fuel_shares[:, fuel_indices].sum(axis=1)
+            fuel_change += region_map.broadcast(price_change)[:, None] * shares[None, :]
+        signals['fuel_price_factor'] = 1.0 + fuel_change
+        ftt_model.fuel_price_index *= signals['fuel_price_factor']
+        signals['fuel_price_index'] = ftt_model.fuel_price_index.copy()
     return signals
 
 
@@ -219,8 +223,8 @@ def _collapse_outputs(ftt_model, year, ftt_yr_idx):
     region_map = ftt_model.region_map
     output = ftt_model.output[ftt_model.scenarios]
     fuel_types = list(ftt_model.titles['JTI'])
-    current_fuel_use = output['TJEF'][:, :, 0, ftt_yr_idx]
-    previous_fuel_use = output['TJEF'][:, :, 0, ftt_yr_idx - 1]
+    current_fuel_use = output['TJEF'][:, :, ftt_yr_idx]
+    previous_fuel_use = output['TJEF'][:, :, ftt_yr_idx - 1]
 
     # Until a region's TDA1 FTT-Tr replays historical data; only regions it simulates in `year`
     # carry a model signal, so growth and the FTT share of household use use those alone.
@@ -242,11 +246,11 @@ def _collapse_outputs(ftt_model, year, ftt_yr_idx):
         'TJEF_ktoe': pd.DataFrame(
             region_map.collapse_sum(current_fuel_use), index=region_map.mset_codes, columns=fuel_types),
         'TWIY': pd.Series(
-            region_map.collapse_sum(output['TWIY'][:, :, 0, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
+            region_map.collapse_sum(output['TWIY'][:, :, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
         'TEWE_Mt': pd.Series(
-            region_map.collapse_sum(output['TEWE'][:, :, 0, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
+            region_map.collapse_sum(output['TEWE'][:, :, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
         'TEWK_kveh': pd.Series(
-            region_map.collapse_sum(output['TEWK'][:, :, 0, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
+            region_map.collapse_sum(output['TEWK'][:, :, ftt_yr_idx].sum(axis=1)), index=region_map.mset_codes),
         'active_share': pd.Series(
             region_map.collapse_sum(active_regions) / mapped_regions, index=region_map.mset_codes),
     }

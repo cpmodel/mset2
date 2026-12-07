@@ -36,13 +36,6 @@ def setup_ftt_power(mset):
     ftt_model.ftt_inv_converter = ftt_model.ftt_inv_converter.set_index('PROD_COMM')
     ftt_model.investment = dict()
 
-    # converters.csv uses numbered T2TI names matching titles['T2TI'].
-    converters = pd.read_csv(Path('MINDSET_FTT_Power/Utilities/titles/converters.csv'))
-    technologies = list(ftt_model.titles['T2TI'])
-    ftt_model.fuel_to_tech_idxs = {}
-    for _, row in converters.iterrows():
-        ftt_model.fuel_to_tech_idxs.setdefault(row['ERTI'], []).append(technologies.index(row['T2TI']))
-
     for y, year in enumerate(setup_years):
         solve_and_store(ftt_model, year, y)
         ftt_model.investment[year] = ftt_investment_by_mrio_sector(ftt_model, y)

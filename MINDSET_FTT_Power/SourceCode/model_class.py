@@ -102,8 +102,8 @@ class ModelRun:
         """
 
         # Attributes given in settings.ini file
-        _mindset_root = Path(__file__).parents[1]
-        _settings_ini = str(settings_path) if settings_path else str(_mindset_root / 'settings.ini')
+        _mset_root = Path(__file__).parents[1]
+        _settings_ini = str(settings_path) if settings_path else str(_mset_root / 'settings.ini')
         config = configparser.ConfigParser()
         config.read(_settings_ini)
         self.name = config.get('settings', 'name')
@@ -121,19 +121,25 @@ class ModelRun:
         # so solve_year() re-applies it when several runs (e.g. Power at 10 regions, Transport
         # at 71) coexist.
         self.data_root = config.get('settings', 'data_root', fallback=None)
-        _data_root = self.data_root or 'MINDSET_FTT_Power'
-        self._utilities_path = (str(Path(self.data_root) / 'Utilities') if self.data_root
-                                else str(_mindset_root / 'Utilities'))
-        set_paths(inputs_path=_mindset_root / 'Inputs', utilities_path=_mindset_root / 'Utilities')
+        data_root = Path(self.data_root) if self.data_root else _mset_root
+        modules = [module.strip() for module in self.ftt_modules.split(',') if module.strip()]
+        for module in modules + ['General']:
+            input_dir = data_root / 'Inputs' / 'S0' / module
+            if not input_dir.is_dir() or not any(input_dir.glob('*.csv')):
+                raise FileNotFoundError(f"FTT baseline input CSVs not found in {input_dir}")
+        self._utilities_path = data_root / 'Utilities'
+        set_paths(inputs_path=data_root / 'Inputs', utilities_path=self._utilities_path)
         self.ftt_settings_path = _settings_ini
+        self.carbon_price_conv_factor = config.getfloat(
+            'settings', 'carbon_price_conv_factor', fallback=1.0)
 
         # Load classification titles
-        self.titles = load_titles(self.data_root)
+        self.titles = load_titles()
         self.power_settings = (build_power_settings(self.titles, config)
                                if "FTT-P" in self.ftt_modules else None)
 
         # Load variable dimensions
-        self.dims, self.histend, self.domain, self.forstart, self.units = load_dims(_data_root)
+        self.dims, self.histend, self.domain, self.forstart, self.units = load_dims()
 
         # Retrieve inputs : C2TI size must match the CSV files at this point
         self.input = load_data(self.titles, self.dims, self.timeline,
@@ -157,9 +163,9 @@ class ModelRun:
         if new_entries:
             n_extra = len(new_entries)
             for scen in self.input:
-                bcet = self.input[scen]['BCET']          # (RTI, T2TI, C2TI, 1)
-                extra = np.ones((bcet.shape[0], bcet.shape[1], n_extra, bcet.shape[3]))
-                extra[:, :, 0, :] = bcet[:, :, gamma_col, :]   # '22 Gamma' = copy of col 21
+                bcet = self.input[scen]['BCET']
+                extra = np.ones((bcet.shape[0], bcet.shape[1], n_extra))
+                extra[:, :, 0] = bcet[:, :, gamma_col]
                 # '23 Value factor' stays 1.0
                 self.input[scen]['BCET'] = np.concatenate([bcet, extra], axis=2)
             c2ti_list.extend(new_entries)
@@ -187,7 +193,7 @@ class ModelRun:
         # FTT:Transport coupling state (MSET-coupled mode only), written by ftt_transport.py
         # before each solve_year() and consumed there:
         #   'CO2taxTr': (n_reg,) carbon price in USD/tCO2, or None
-        #   'fuel_price_index': {'PFRM'|'PFRG'|'PFRE'|'PFRB': (n_reg,) cumulative index}
+        #   'fuel_price_index' and 'fuel_price_factor': (n_reg, n_vehicle)
         self._mset_tr = None
 
     def run(self):
@@ -247,7 +253,7 @@ class ModelRun:
 
         # Demand-side modules first, as in FTT_Standalone's own orchestrator.
         if "FTT-Tr" in self.ftt_modules:
-            variables = self._apply_mset_tr_signals(variables, time_lags)
+            variables, time_lags = self._apply_mset_tr_signals(variables, time_lags)
             variables = ftt_tr_solve(variables, time_lags, self.titles, self.histend,
                                      tl[y], self.domain)
 
@@ -295,20 +301,22 @@ class ModelRun:
                 target[...] = values
 
     def _apply_mset_tr_signals(self, variables, time_lags):
-        """Write MSET's carbon price and fuel-price index into FTT-Tr's inputs (consumed once).
-
-        FTT-Tr takes its fuel prices from time_lag['PFRx'] (ftt_tr_main.py: TE3P), so the price
-        index scales that array; the carbon price is read from the current year.
-        """
+        """Apply MSET's carbon price and vehicle fuel-cost changes once."""
         sig, self._mset_tr = self._mset_tr, None
         if not sig:
-            return variables
+            return variables, time_lags
         if sig.get('CO2taxTr') is not None:
-            variables['CO2taxTr'][:, 0, 0] = sig['CO2taxTr']
-        road = self.titles['FUTI'].index('16 Road transport')
-        for var, index in sig.get('fuel_price_index', {}).items():
-            time_lags[var][:, road, 0] = time_lags[var][:, road, 0] * index
-        return variables
+            variables['CO2taxTr'] = sig['CO2taxTr'].copy()
+        if 'fuel_price_factor' in sig:
+            time_lags = time_lags.copy()
+            # FTT may use either current input costs or the previous year's costs.
+            for target, factor in ((variables, sig['fuel_price_index']),
+                                   (time_lags, sig['fuel_price_factor'])):
+                target['BTTC'] = target['BTTC'].copy()
+                for name in ('3 fuel cost (USD/km)', '4 std fuel cost'):
+                    column = self.titles['C3TI'].index(name)
+                    target['BTTC'][:, :, column] *= factor
+        return variables, time_lags
 
     def update(self, year, y, scenario):
         """ Update model variables for a new year of solution """
