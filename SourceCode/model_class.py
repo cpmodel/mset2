@@ -432,11 +432,7 @@ class ModelRun:
                 self.ftt_model.variables, self.ftt_model.lags = self.ftt_model.solve_year(year, y, self.ftt_model.scenarios)
 
                 # Populate output container
-                for var in self.ftt_model.variables:
-                    if 'TIME' in self.ftt_model.dims[var]:
-                        self.ftt_model.output[self.ftt_model.scenarios][var][:, :, :, y] = self.ftt_model.variables[var]
-                    else:
-                        self.ftt_model.output[self.ftt_model.scenarios][var][:, :, :, 0] = self.ftt_model.variables[var]
+                self.ftt_model.store_output(y, self.ftt_model.scenarios)
 
                 # Assess investment
                 self.ftt_model.investment[year] = ftt_investment_by_mrio_sector(self.ftt_model, y)
