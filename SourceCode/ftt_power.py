@@ -416,15 +416,7 @@ def run_ftt_year(self, year, ftt_model, Scenario, ener_base,
     ftt_model.variables, ftt_model.lags = ftt_model.solve_year(
         year, ftt_yr_idx, ftt_model.scenarios
     )
-    for variable_name in ftt_model.variables:
-        if 'TIME' in ftt_model.dims[variable_name]:
-            ftt_model.output[ftt_model.scenarios][variable_name][
-                :, :, :, ftt_yr_idx
-            ] = ftt_model.variables[variable_name]
-        else:
-            ftt_model.output[ftt_model.scenarios][variable_name][
-                :, :, :, 0
-            ] = ftt_model.variables[variable_name]
+    ftt_model.store_output(ftt_yr_idx, ftt_model.scenarios)
 
     if year > model_start:
         apply_fuel_demand_feedback(
