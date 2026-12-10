@@ -235,7 +235,7 @@ def _power_fuel_demand(generation, efficiency, tech_fuel_converter, tech_titles)
         efficiency (np.ndarray): Technology efficiencies with the same shape as
             generation.
         tech_fuel_converter (pd.DataFrame): Mapping with T2TI technology names
-            and ``ERTI`` fuel codes.
+            and ERTI fuel codes.
         tech_titles (list): FTT technology names.
 
     Returns:
@@ -304,8 +304,10 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
     efficiency = ftt_model.variables['BCET'][:, :, 12]
     converter = ftt_model.ftt_tech_fuel_converter
     titles = list(ftt_model.titles['T2TI'])
-    current = _power_fuel_demand(current_generation, efficiency, converter, titles)
-    previous = _power_fuel_demand(previous_generation, efficiency, converter, titles)
+    current = _power_fuel_demand(current_generation, efficiency, converter, 
+                                titles)
+    previous = _power_fuel_demand(previous_generation, efficiency, converter, 
+                                titles)
 
     growth_by_commodity = {}
     intensity_growth_by_commodity = {}
@@ -340,7 +342,8 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
             where=valid_generation & (previous_demand != 0),
         )
         growth_by_commodity[commodity] = pd.Series(growth, index=region_codes)
-        intensity_growth_by_commodity[commodity] = pd.Series(intensity_growth, index=region_codes)
+        intensity_growth_by_commodity[commodity] = pd.Series(intensity_growth,
+                                                             index=region_codes)
         demand_by_commodity[commodity] = current_demand
     return growth_by_commodity, intensity_growth_by_commodity, demand_by_commodity
 
@@ -360,7 +363,7 @@ def _apply_physical_fuel_feedback(variables, year, region_codes, growth_by_commo
             baselines.
 
     Returns:
-        None: Updates and writes the current year's ``energy_flows`` in place.
+        None: Updates and writes the current year's energy_flows in place.
     """
     previous = variables.read_var_df('energy_flows', year - 1)
     previous_power = previous.loc[previous.PROD_COMM == 93].copy()
@@ -402,7 +405,7 @@ def apply_fuel_demand_feedback(self, year, ftt_model, ftt_yr_idx, region_codes):
         region_codes (list): Region codes in the row order of FTT output arrays.
 
     Returns:
-        None: Updates MSET's ``energy_flows`` for the current year and queues
+        None: Updates MSET's energy_flows for the current year and queues
             pending IO and employment feedback for the next year on ftt_model.
 
     """
@@ -476,11 +479,16 @@ def run_ftt_year(self, year, ftt_model, Scenario, ener_base,
 
     Args:
         year (int): Current simulation year.
-        ftt_model (MINDSET_FTT_Power.SourceCode.model_class.ModelRun): FTT model run, mutated in place.
-        Scenario (SourceCode.scenario.scenario): Supplies ``tax_rate`` for carbon prices.
-        ener_base (pd.DataFrame): Current-year energy balance (TJ) for electricity demand.
-        IO_model (SourceCode.InputOutput.IO): Provides ``IND_BASE`` for fuel-price weights.
-        model_start (int): First model year; fuel feedback is applied for later years.
+        ftt_model (MINDSET_FTT_Power.SourceCode.model_class.ModelRun): FTT model
+            run, mutated in place.
+        Scenario (SourceCode.scenario.scenario): Supplies tax_rate for carbon
+            prices.
+        ener_base (pd.DataFrame): Current-year energy balance (TJ) for 
+            electricity demand.
+        IO_model (SourceCode.InputOutput.IO): Provides IND_BASE for fuel-price
+            weights.
+        model_start (int): First model year; fuel feedback is applied for later 
+            years.
         model_end (int): Last model year; FTT output is pickled in this year.
 
     Returns:
