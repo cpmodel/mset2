@@ -230,12 +230,11 @@ class ModelRun:
         self.ftt_p_inv_start = int(config.get('settings', 'ftt_p_inv_start', 
                                               fallback='2026'))
         # FTT->MSET IO channel: 'tech_matrix' (default; CEFIO matrix, every commodity touched,
-        # plus employment coupling) or 'mepd' (generation-derived fuel commodities only).
-        # The 'mepd' name is retained for compatibility; it no longer reads FTT MEPD.
+        # plus employment coupling) or 'fuel_demand' (generation-derived fuel commodities only).
         self.ftt_p_io_mode = config.get('settings', 'ftt_p_io_mode', fallback='tech_matrix')
-        if self.ftt_p_io_mode not in ('mepd', 'tech_matrix'):
+        if self.ftt_p_io_mode not in ('fuel_demand', 'tech_matrix'):
             raise ValueError(
-                f"ftt_p_io_mode must be 'mepd' or 'tech_matrix', got {self.ftt_p_io_mode!r}")
+                f"ftt_p_io_mode must be 'fuel_demand' or 'tech_matrix', got {self.ftt_p_io_mode!r}")
         # tech_matrix only: exclude TRAD_COMM=93 to avoid a self-referential feedback loop.
         self.ftt_tech_matrix_exclude_own_sector = config.getboolean(
             'settings', 'ftt_tech_matrix_exclude_own_sector', fallback=True)
@@ -252,7 +251,7 @@ class ModelRun:
                     "    python Data/MSET_data/Energy_IO/src/build_energy_io.py\n"
                     "(it downloads the CEFIO table from figshare if src/2018CEFIO_166.xlsx is missing, and needs "
                     "Data/GLORIA_db/IND_sparse.pkl, or add --even-split). "
-                    "Alternatively set ftt_p_io_mode = mepd in the .ini.")
+                    "Alternatively set ftt_p_io_mode = fuel_demand in the .ini.")
         self.COND_LABOR = int(config.get('settings','COND_LABOR')) / 100
         self.COND_TAX = int(config.get('settings','COND_TAX')) / 100
         self.COND_TRADE = int(config.get('settings','COND_TRADE')) / 100

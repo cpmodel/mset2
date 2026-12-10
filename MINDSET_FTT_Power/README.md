@@ -14,8 +14,8 @@ MSET year. The default, `tech_matrix`, uses generation-weighted CEFIO
 technology input coefficients for all mapped commodities and also queues
 employment-intensity feedback. Set `ftt_tech_matrix_exclude_own_sector` to
 `False` to include electricity inputs; they are excluded by default.
-The `mepd` setting retains its name for compatibility but uses
-generation-derived fuel demand, not MEPD, and affects fuel commodities only.
+The `fuel_demand` setting uses generation-derived fuel demand and affects fuel
+commodities only.
 Both modes remove overall generation growth from the IO coefficient adjustment
 because the IO solve already reflects MSET output. The first FTT transition
 does not queue monetary or employment feedback because its baseline is the
