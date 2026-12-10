@@ -271,7 +271,7 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
             "(%s); leaving monetary IO coefficients unchanged.",
             year, ', '.join(np.asarray(region_codes)[~valid_generation]),
         )
-    # Take efficiencies from BCET and assume they're are static.
+    # Take efficiencies from BCET and assume they are static.
     efficiency = ftt_model.variables['BCET'][:, :, 12]
     converter = ftt_model.ftt_tech_fuel_converter
     titles = list(ftt_model.titles['T2TI'])
