@@ -26,6 +26,19 @@ def _per_unit_growth(x_t, x_t0, current_total_generation, previous_total_generat
     Dividing out total generation keeps FTT's demand-driven growth out of the signal: MSET's
     IO solve already scales sector 93's inputs with its output, so only the mix effect is
     applied to the coefficients. Returns 0 where the ratio is undefined.
+
+    Args:
+        x_t (np.ndarray): Current-year values by region, optionally with a
+            second dimension for commodities or technologies.
+        x_t0 (np.ndarray): Previous-year values with the same shape as ``x_t``.
+        current_total_generation (np.ndarray): Current-year total generation by
+            region.
+        previous_total_generation (np.ndarray): Previous-year total generation
+            by region.
+
+    Returns:
+        np.ndarray: Relative per-unit-generation change, with the same shape as
+        ``x_t``; undefined ratios are set to zero.
     """
     shape = (-1,) + (1,) * (np.ndim(x_t) - 1)
     previous_total_generation = np.reshape(previous_total_generation, shape)
@@ -214,7 +227,21 @@ def set_carbon_prices(ftt_model, Scenario, region_codes):
 
 
 def _power_fuel_demand(generation, efficiency, tech_fuel_converter, tech_titles):
-    """Calculate fuel use in PJ by region and FTT fuel from GWh generation."""
+    """Calculate FTT fuel use by region from power generation.
+
+    Args:
+        generation (np.ndarray): Generation in GWh, shaped as regions by
+            technologies.
+        efficiency (np.ndarray): Technology efficiencies with the same shape as
+            generation.
+        tech_fuel_converter (pd.DataFrame): Mapping with T2TI technology names
+            and ``ERTI`` fuel codes.
+        tech_titles (list): FTT technology names.
+
+    Returns:
+        dict: Maps each ERTI fuel code to a one-dimensional array of regional
+        fuel demand in PJ.
+    """
     converter = tech_fuel_converter
     if converter['T2TI'].duplicated().any():
         raise ValueError("FTT technology-to-fuel mapping contains duplicate technologies")
@@ -240,7 +267,25 @@ def _power_fuel_demand(generation, efficiency, tech_fuel_converter, tech_titles)
 
 
 def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
-    """Return physical fuel growth, intensity growth, and demand by commodity."""
+    """Calculate current and previous FTT fuel-demand growth by MSET commodity.
+
+    Fuel-demand growth scales physical MSET energy flows. Intensity growth adjusts
+    that signal for total generation and is used for fuel-derived IO feedback.
+
+    Args:
+        ftt_model: FTT model providing generation, efficiency, and fuel mappings.
+        ftt_yr_idx (int): Current year index in FTT's time dimension.
+        year (int): Current simulation year, used in diagnostic messages.
+        region_codes (list): Region codes in the row order of FTT output arrays.
+
+    Returns:
+        growth_by_commodity (dict): Maps MSET TRAD_COMM codes to regional
+            growth-factor Series.
+        intensity_growth_by_commodity (dict): Maps those commodity codes to
+            regional Series of per-unit-generation growth factors.
+        demand_by_commodity (dict): Maps those commodity codes to current
+            regional FTT fuel-demand arrays in PJ.
+    """
     generation = ftt_model.output[ftt_model.scenarios]['MEWG']
     current_generation = generation[:, :, ftt_yr_idx]
     previous_generation = generation[:, :, ftt_yr_idx - 1]
@@ -266,6 +311,7 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
     intensity_growth_by_commodity = {}
     demand_by_commodity = {}
     for commodity, fuels in ftt_model.ftt_fuel_converter.groupby('TRAD_COMM'):
+        # Skip electricity commodity (93)
         if commodity == 93:
             continue
         missing = set(fuels.ERTI) - current.keys()
@@ -301,7 +347,21 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
 
 def _apply_physical_fuel_feedback(variables, year, region_codes, growth_by_commodity,
                                   demand_by_commodity):
-    """Scale prior-year power-sector fuel flows into the current energy balance."""
+    """Scale prior-year power-sector fuel flows into the current energy balance.
+
+    Args:
+        variables: MSET variable table containing yearly energy_flows data.
+        year (int): Current simulation year.
+        region_codes (list): Region codes in the order used by growth values.
+        growth_by_commodity (dict): Maps MSET TRAD_COMM codes to regional
+            growth-factor Series.
+        demand_by_commodity (dict): Maps those commodity codes to current
+            regional FTT fuel-demand arrays in PJ, used to identify missing
+            baselines.
+
+    Returns:
+        None: Updates and writes the current year's ``energy_flows`` in place.
+    """
     previous = variables.read_var_df('energy_flows', year - 1)
     previous_power = previous.loc[previous.PROD_COMM == 93].copy()
     index = ['REG_imp', 'REG_exp', 'PROD_COMM', 'TRAD_COMM']
@@ -324,7 +384,28 @@ def _apply_physical_fuel_feedback(variables, year, region_codes, growth_by_commo
 
 
 def apply_fuel_demand_feedback(self, year, ftt_model, ftt_yr_idx, region_codes):
-    """Update physical fuel flows and queue IO and employment feedback for next year."""
+    """Update power-sector fuel flows and queue FTT feedback for the next year.
+
+    Physical fuel flows are scaled using FTT fuel-demand growth. Depending on
+    the configured IO mode, generation-weighted technology inputs or fuel-demand
+    intensity changes are queued for MSET's next year. Employment-intensity
+    changes are queued when employment coupling is enabled and data is
+    available.
+
+    Args:
+        self: MSET model whose variable table is updated and whose queued
+            feedback is stored on ftt_model.
+        year (int): Current simulation year.
+        ftt_model: FTT model providing generation and coupling data; pending IO
+            and employment feedback are stored on this object.
+        ftt_yr_idx (int): Current year index in FTT's time dimension.
+        region_codes (list): Region codes in the row order of FTT output arrays.
+
+    Returns:
+        None: Updates MSET's ``energy_flows`` for the current year and queues
+            pending IO and employment feedback for the next year on ftt_model.
+
+    """
     growth, intensity_growth, demand = _fuel_demand_growth(
         ftt_model, ftt_yr_idx, year, region_codes
     )
