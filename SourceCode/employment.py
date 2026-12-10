@@ -296,6 +296,11 @@ class empl:
         return employment
     
     def recalc_empl_base_NEW(self, ftt_employment_impact=None):
+        """Return employment change and the econometric-only wage adjustment.
+
+        FTT's employment effect reaches wages through total employment change;
+        the separate wage adjustment retains only the econometric component.
+        """
         # re-calculate empl based on q_base; productivity changes are coming through econometrics
         # note: Q is fixed; K, K-1 is changing
         dK = np.nan_to_num(self.common['k'] / self.common['k1'], nan=1.0, posinf=1.0, neginf=1.0) - 1
@@ -318,6 +323,7 @@ class empl:
         # 2022 employment end == [2022 employment start] + [2022 employment start] * dQ * e
 
         d_econ_rate = dK * self.params['K_ln_L1'] + dW * self.params['W_ln_L1']
+        econ_empl_t0 = self.common['empl_base'] * d_econ_rate
 
         # Compose in FTT's PROD_COMM=93 labour-intensity growth rate multiplicatively;
         # MRIO_df_to_vec defaults missing region-sectors to 0.0, so other sectors are
@@ -333,7 +339,7 @@ class empl:
 
         return {
             'd_employment': empl_t0,
-            'd_labor': empl_t0 * MRIO_df_to_vec(self.common['wage'], 'REG_imp', 'PROD_COMM', 'wage', self.R_list, self.P_list)
+            'd_labor': econ_empl_t0 * MRIO_df_to_vec(self.common['wage'], 'REG_imp', 'PROD_COMM', 'wage', self.R_list, self.P_list)
         }
     
     def calc_dempl(self, dq):
