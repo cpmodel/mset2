@@ -363,6 +363,7 @@ class ModelRun:
             setup_years = np.arange(self.ftt_model.ftt_start, mindset_start)
             self.ftt_model.ftt_fuel_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_fuels.csv')
             self.ftt_model.ftt_tech_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_technology.csv')
+            self.ftt_model.ftt_tech_fuel_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/titles/converters.csv')
             self.ftt_model.ftt_inv_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_technology_investment_converter.csv')
             self.ftt_model.ftt_inv_converter = self.ftt_model.ftt_inv_converter.set_index('PROD_COMM')
             self.ftt_model.investment = dict()
