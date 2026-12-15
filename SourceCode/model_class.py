@@ -60,6 +60,7 @@ import dill
 import json
 import datetime
 import configparser
+from pathlib import Path
 
 from SourceCode.exog_vars import exog_vars
 from SourceCode.scenario import scenario
@@ -238,6 +239,29 @@ class ModelRun:
         self.ftt_tr_crosswalk = config.get('settings', 'ftt_tr_crosswalk', fallback='MINDSET_FTT_Power/Utilities/ftt71_to_ipcc10_crosswalk.csv')
         self.ftt_tr_couple_household_energy = config.getboolean('settings', 'ftt_tr_couple_household_energy', fallback=True)
 
+        # FTT->MSET IO channel: 'tech_matrix' (default; CEFIO matrix, every commodity touched,
+        # plus employment coupling) or 'fuel_demand' (generation-derived fuel commodities only).
+        self.ftt_p_io_mode = config.get('settings', 'ftt_p_io_mode', fallback='tech_matrix')
+        if self.ftt_p_io_mode not in ('fuel_demand', 'tech_matrix'):
+            raise ValueError(
+                f"ftt_p_io_mode must be 'fuel_demand' or 'tech_matrix', got {self.ftt_p_io_mode!r}")
+        # tech_matrix only: exclude TRAD_COMM=93 to avoid a self-referential feedback loop.
+        self.ftt_tech_matrix_exclude_own_sector = config.getboolean(
+            'settings', 'ftt_tech_matrix_exclude_own_sector', fallback=True)
+        # tech_matrix reads two CEFIO matrices that are generated, not tracked in git (Energy_IO/.gitignore).
+        # Stop here, before any heavy loading, and say how to build them.
+        if self.ftt_p_run and self.ftt_p_io_mode == 'tech_matrix':
+            _energy_io_dir = Path('Data/MSET_data/Energy_IO')
+            _missing = [f for f in ('A_elec_MSET_FTT_12.csv', 'L_elec_MSET_FTT_12.csv')
+                        if not (_energy_io_dir / f).exists()]
+            if _missing:
+                raise FileNotFoundError(
+                    f"ftt_p_io_mode = tech_matrix needs {', '.join(_missing)} in {_energy_io_dir}, but they are not there. "
+                    "They are generated, not tracked in git, so build them first with\n"
+                    "    python Data/MSET_data/Energy_IO/src/build_energy_io.py\n"
+                    "(it downloads the CEFIO table from figshare if src/2018CEFIO_166.xlsx is missing, and needs "
+                    "Data/GLORIA_db/IND_sparse.pkl, or add --even-split). "
+                    "Alternatively set ftt_p_io_mode = fuel_demand in the .ini.")
         self.COND_LABOR = int(config.get('settings','COND_LABOR')) / 100
         self.COND_TAX = int(config.get('settings','COND_TAX')) / 100
         self.COND_TRADE = int(config.get('settings','COND_TRADE')) / 100

@@ -196,6 +196,11 @@ class ModelRun:
         #   'fuel_price_index' and 'fuel_price_factor': (n_reg, n_vehicle)
         self._mset_tr = None
 
+        # FTT->MSET IO/employment coupling state, written by ftt_power.py, consumed
+        # by initiate_modules.py the following year.
+        self._mset_pending_fuel_io_impact = None
+        self._mset_pending_employment_impact = None
+
     def run(self):
         """ Solve model run and save results """
 
