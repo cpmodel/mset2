@@ -4,7 +4,7 @@
 model_class.py
 =========================================
 
-Model Class file for FTT Stand alone.
+Model Class file for MSET-coupled FTT:Power.
 
 
 ModelRun class: main class for operation of model.
@@ -13,6 +13,7 @@ ModelRun class: main class for operation of model.
 
 # Standard library imports
 import configparser
+import logging
 from pathlib import Path
 
 # Third party imports
@@ -22,12 +23,10 @@ from tqdm import tqdm
 from ftt_source.paths import set_paths
 from ftt_source.Power.ftt_p_main import solve as ftt_p_solve, build_power_settings
 
-# Support modules
-import MINDSET_FTT_Power.SourceCode.support.input_functions as in_f
-import MINDSET_FTT_Power.SourceCode.support.titles_functions as titles_f
-import MINDSET_FTT_Power.SourceCode.support.dimensions_functions as dims_f
-from MINDSET_FTT_Power.SourceCode.support.cross_section import cross_section as cs
-# from SourceCode.initialise_csv_files import initialise_csv_files
+from ftt_source.support.data_loading import load_data
+from ftt_source.support.titles_functions import load_titles
+from ftt_source.support.dimensions_functions import load_dims
+from ftt_source.support.cross_section import cross_section as cs
 
 
 class ModelRun:
@@ -46,8 +45,6 @@ class ModelRun:
 
         Support functions:
 
-        - `paths_append <paths_append.html>`__
-            Appends file path to sys path to enable import
         - `divide <divide.html>`__
             Bespoke element-wise divide which replaces divide-by-zeros with zeros
 
@@ -69,7 +66,7 @@ class ModelRun:
         Years of the model timeline
     titles: dictionary of lists
         Dictionary containing all title classifications
-    dims: dict of tuples (str, str, str, str)
+    dims: dict of lists of str
         Variable classifications by dimension
     histend: dict of integers
         Final year of histrorical data by variable
@@ -88,7 +85,7 @@ class ModelRun:
 
     """
 
-    def __init__(self, model_end):
+    def __init__(self, model_end, scenario):
         """ Instantiate model run object
 
         model_end: int. Final year of the run, supplied by MSET scenario file
@@ -109,48 +106,29 @@ class ModelRun:
         self.years = np.arange(self.model_start, self.model_end+1)
         self.timeline = np.arange(self.simulation_start, self.simulation_end+1)
         self.ftt_modules = config.get('settings', 'enable_modules')
-        self.scenarios = config.get('settings', 'scenarios')
+        self.scenarios = scenario
 
         # Point FTT_Standalone at MINDSET's Utilities and settings (once at startup)
-        set_paths(utilities_path=str(_mindset_root / 'Utilities'))
+        set_paths(inputs_path=_mindset_root / 'Inputs', utilities_path=_mindset_root / 'Utilities')
         self.ftt_settings_path = _settings_ini
-        self.carbon_price_conv_factor = float(
-            config.get('settings', 'carbon_price_conv_factor', fallback='1.3281'))
-        # Read exchange-rate variable names from settings (must match ftt_p_main.py)
-        _ex_base_year = int(config.get('settings', 'ex_base_year', fallback='2018'))
-        self._prsc_ex_var = f"PRSC{str(_ex_base_year)[2:]}"   # e.g. "PRSC18"
-        self._ex_var      = f"EX{str(_ex_base_year)[2:]}"     # e.g. "EX18"
 
         # Load classification titles
-        self.titles = titles_f.load_titles()
+        self.titles = load_titles()
         self.power_settings = build_power_settings(self.titles, config)
 
         # Load variable dimensions
-        self.dims, self.histend, self.domain, self.forstart = dims_f.load_dims()
+        self.dims, self.histend, self.domain, self.forstart, self.units = load_dims()
 
-        # Retrieve inputs ÔÇö C2TI size must match the CSV files at this point
-        self.input = in_f.load_data(self.titles, self.dims, self.timeline,
-                                    self.scenarios, self.ftt_modules,
-                                    self.forstart)
-
-        # After loading, extend BCET and C2TI so FTT_Standalone's ftt_p_lcoe can find
-        # '22 Gamma' (index 21) and '23 Value factor' (index 22) by name.
-        # The CSV data ends at '21 Gamma ($/MWh)' (index 20); we copy it to column 21
-        # and default Value factor to 1.0 for all technologies.
-        c2ti_list = list(self.titles['C2TI'])
-        gamma_col = c2ti_list.index('21 Gamma ($/MWh)')  # index 20
-        new_entries = [e for e in ('22 Gamma', '23 Value factor') if e not in c2ti_list]
-        if new_entries:
-            n_extra = len(new_entries)
-            for scen in self.input:
-                bcet = self.input[scen]['BCET']          # (RTI, T2TI, C2TI, 1)
-                extra = np.ones((bcet.shape[0], bcet.shape[1], n_extra, bcet.shape[3]))
-                extra[:, :, 0, :] = bcet[:, :, gamma_col, :]   # '22 Gamma' = copy of col 21
-                # '23 Value factor' stays 1.0
-                self.input[scen]['BCET'] = np.concatenate([bcet, extra], axis=2)
-            c2ti_list.extend(new_entries)
-            self.titles['C2TI'] = tuple(c2ti_list)
-
+        # Retrieve inputs; scenarios without input files fall back to S0
+        self.input = load_data(self.titles, self.dims, self.timeline,
+                               scenario, self.ftt_modules, self.forstart)
+        if scenario not in self.input:
+            logging.getLogger(__name__).warning(
+                "FTT:Power scenario '%s' has no input files; using S0 inputs.", scenario,
+            )
+            self.input[scenario] = {
+                var: values.copy() for var, values in self.input['S0'].items()
+            }
 
         # Initialize remaining attributes
         self.variables = {}
@@ -161,14 +139,19 @@ class ModelRun:
 
         # Carbon price coupling state (MSET-coupled mode only).
         # Written by ftt_power.py before each solve_year(); consumed in solve_year().
-        # Shape (n_reg, n_tech, 1) ÔÇö one ctax per (region, technology) in EUR2015/tCO2.
+        # Shape (n_reg,): one regional carbon price in USD2023/tCO2.
         self._mset_reppx = None
 
         # Fuel price coupling state (MSET-coupled mode only).
         # _mset_fuel_price_index_change is written by ftt_power.py before each solve_year() call.
         # _fpix_carry accumulates the cumulative price index across years.
         self._mset_fuel_price_index_change = None
-        self._fpix_carry = np.ones((len(self.titles['RTI']), len(self.titles['T2TI']), 1))
+        self._fpix_carry = np.ones((len(self.titles['RTI']), len(self.titles['T2TI'])))
+
+        # FTT->MSET IO/employment coupling state, written by ftt_power.py, consumed
+        # by initiate_modules.py the following year.
+        self._mset_pending_fuel_io_impact = None
+        self._mset_pending_employment_impact = None
 
     def run(self):
         """ Solve model run and save results """
@@ -204,11 +187,7 @@ class ModelRun:
                     pbar.update(1)
 
                     # Populate output container
-                    for var in self.variables:
-                        if 'TIME' in self.dims[var]:
-                            self.output[scen][var][:, :, :, y] = self.variables[var]
-                        else:
-                            self.output[scen][var][:, :, :, 0] = self.variables[var]
+                    self.store_output(y, scen)
 
             # Set the progress bar to say it's complete
             pbar.set_description(f"Model run {self.name} finished")
@@ -229,32 +208,19 @@ class ModelRun:
 
         if "FTT-P" in self.ftt_modules:
 
-            # Convert MINDSET ctax (EUR2015/tCO2) to CO2taxP (USD2013/tCO2).
-            # Use time_lags for exchange-rate snapshots: variables has them as zero (no CSV in coupled Inputs).
+            # MSET's carbon price has already been converted to USD2023/tCO2.
             if self._mset_reppx is not None:
-                _prsc18 = time_lags.get(self._prsc_ex_var)
-                _ex18   = time_lags.get(self._ex_var)
-                if _prsc18 is not None and _ex18 is not None:
-                    denom = (variables['PRSCX'] * _ex18
-                             / np.maximum(_prsc18 * variables['EXX'], 1e-10))
-                    variables['CO2taxP'] = (self._mset_reppx * self.carbon_price_conv_factor
-                                            / np.where(denom != 0, denom, 1.0))
-                self._mset_reppx = None   # consume ÔÇö must be re-set each year by ftt_power.py
+                variables['CO2taxP'] = self._mset_reppx.copy()
+                self._mset_reppx = None   # consume : must be re-set each year by ftt_power.py
 
             # Overwrite BCET's '22 Gamma' column with MGAM before calling FTT_Standalone.
             if 'MGAM' in variables:
                 c2ti_m = {cat: idx for idx, cat in enumerate(self.titles['C2TI'])}
-                n_c2ti = len(self.titles['C2TI'])   # 23 after __init__ extension
-                for d in (variables, time_lags):
-                    if d['BCET'].shape[2] < n_c2ti:
-                        ext = np.ones((*d['BCET'].shape[:2], n_c2ti))
-                        ext[:, :, :d['BCET'].shape[2]] = d['BCET']
-                        d['BCET'] = ext
-                variables['BCET'][:, :, c2ti_m['22 Gamma']] = variables['MGAM'][:, :, 0]
+                variables['BCET'][:, :, c2ti_m['22 Gamma']] = variables['MGAM']
 
             # FPIX is cumulative fuel price index; _fpix_carry persists it. None = standalone (no change).
             fuel_price_index_change = self._mset_fuel_price_index_change if self._mset_fuel_price_index_change is not None else 0.0
-            self._mset_fuel_price_index_change = None   # consume ÔÇö must be re-set each year by ftt_power.py
+            self._mset_fuel_price_index_change = None   # consume : must be re-set each year by ftt_power.py
             if 'FPIX' in variables:
                 fpix_lag = np.where(self._fpix_carry == 0, 1.0, self._fpix_carry)
                 variables['FPIX'] = fpix_lag * (1.0 + fuel_price_index_change)
@@ -270,6 +236,18 @@ class ModelRun:
             print("Incorrect selection of modules. Check settings.ini")
 
         return variables, time_lags
+
+    def store_output(self, y, scenario):
+        """Store solved variables for year index y in the output container."""
+        for variable, values in self.variables.items():
+            target = self.output[scenario][variable]
+            dimensions = self.dims[variable]
+            if 'TIME' in dimensions:
+                index = [slice(None)] * target.ndim
+                index[dimensions.index('TIME')] = y
+                target[tuple(index)] = values
+            else:
+                target[...] = values
 
     def update(self, year, y, scenario):
         """ Update model variables for a new year of solution """
