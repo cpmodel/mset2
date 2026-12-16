@@ -11,13 +11,68 @@ import pandas as pd
 import numpy as np
 import re
 from pathlib import Path
-import pickle
+
+from SourceCode.ftt_common import export_ftt_results, solve_and_store
 import logging
 
 # MWIY is in mUSD(2023). Convert to th USD 2019, the unit of MSET's investment variables.
 # CPI taken from US Bureau of Labor Statistics, CPI for All Urban Consumers (CPI-U)
 USD_2019_TO_USD_2023 = 304.702 / 255.657
 FTT_INVESTMENT_TO_TH_USD = 1000 / USD_2019_TO_USD_2023
+
+
+def setup_ftt_power(mset):
+    """Build the FTT-Power run and solve the years before MSET starts."""
+    from MINDSET_FTT_Power.SourceCode.model_class import ModelRun as FTTRun
+
+    _validate_ftt_p_scenario(mset.ftt_p_scenario)
+    mset.ftt_model = FTTRun(model_end=mset.model_end, scenario=mset.ftt_p_scenario)
+    ftt_model = mset.ftt_model
+    _ftt_not_in_mset = [r for r in ftt_model.titles['RTI_short'] if r not in mset.EXOG_VARS.R_list]
+    if _ftt_not_in_mset:
+        raise ValueError(
+            f"FTT regions {_ftt_not_in_mset} are not MSET regions (EXOG_VARS.R). "
+            "Their FTT signal would be dropped silently; check the region aggregation of the FTT inputs "
+            "against MSET's (see MINDSET_FTT_Power/Utilities/titles).")
+    ftt_model.ftt_start = min(ftt_model.timeline)
+    setup_years = np.arange(ftt_model.ftt_start, min(mset.years))
+    ftt_model.ftt_fuel_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_fuels.csv')
+    ftt_model.ftt_tech_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_to_mindset_technology.csv')
+    ftt_model.ftt_tech_fuel_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/titles/converters.csv')
+    ftt_model.ftt_inv_converter = pd.read_csv('MINDSET_FTT_Power/Utilities/ftt_technology_investment_converter.csv')
+    ftt_model.ftt_inv_converter = ftt_model.ftt_inv_converter.set_index('PROD_COMM')
+    ftt_model.investment = dict()
+
+    _t2ti_list = list(ftt_model.titles['T2TI'])
+    ftt_model.fuel_to_tech_idxs = {}
+    for _, row in ftt_model.ftt_tech_fuel_converter.iterrows():
+        ftt_model.fuel_to_tech_idxs.setdefault(row['ERTI'], []).append(_t2ti_list.index(row['T2TI']))
+
+    ftt_model.ftt_p_io_mode = mset.ftt_p_io_mode
+    ftt_model.ftt_tech_matrix_exclude_own_sector = mset.ftt_tech_matrix_exclude_own_sector
+    ftt_model.ftt_employment_coupling = mset.ftt_p_io_mode == 'tech_matrix'
+    if mset.ftt_p_io_mode == 'tech_matrix':
+        _a_elec = pd.read_csv(
+            'Data/MSET_data/Energy_IO/A_elec_MSET_FTT_12.csv', index_col=0
+        )
+        assert set(_a_elec.columns) == set(_t2ti_list), \
+            "Energy_IO A_elec technologies do not match FTT's T2TI titles"
+        ftt_model.ftt_cefio_a_elec = _a_elec.reindex(columns=_t2ti_list).fillna(0.0)
+
+        _l_elec = pd.read_csv(
+            'Data/MSET_data/Energy_IO/L_elec_MSET_FTT_12.csv', index_col=0
+        )
+        assert set(_t2ti_list) <= set(_l_elec.index), \
+            "Energy_IO L_elec lacks technologies of FTT's T2TI titles"
+        ftt_model.ftt_labour_intensity = (
+            _l_elec.reindex(_t2ti_list)['labour_intensity'].fillna(0.0)
+        )
+
+    for y, year in enumerate(setup_years):
+        solve_and_store(ftt_model, year, y)
+        ftt_model.investment[year] = ftt_investment_by_mrio_sector(ftt_model, y)
+        ftt_model.investment[year] = ftt_model.investment[year] * FTT_INVESTMENT_TO_TH_USD
+
 
 def _per_unit_growth(x_t, x_t0, current_total_generation, previous_total_generation):
     """Relative change of x per unit of total generation: (x_t/current_total_generation)/(x_t0/previous_total_generation) - 1.
@@ -468,8 +523,8 @@ def apply_fuel_demand_feedback(self, year, ftt_model, ftt_yr_idx, region_codes):
         })
 
 
-def run_ftt_year(self, year, ftt_model, Scenario, ener_base,
-                 IO_model, model_start, model_end):
+def solve_year_ftt_power(self, year, ftt_model, Scenario, ener_base,
+                         IO_model, model_start, model_end):
     """Run one year of FTT:Power and feed its results back into MSET.
 
     Feeds MSET electricity demand, fuel-price changes (after 2019), and
@@ -524,9 +579,6 @@ def run_ftt_year(self, year, ftt_model, Scenario, ener_base,
 
     # Export results in the last year
     if year == model_end:
-        output_dir = Path('.') / 'MINDSET_FTT_Power' / 'Output'
-        output_dir.mkdir(parents=True, exist_ok=True)
-        with open(output_dir / 'Results.pickle', 'wb') as results_file:
-            pickle.dump(ftt_model.output, results_file)
-
+        export_ftt_results(ftt_model, Path('.') / 'MINDSET_FTT_Power' / 'Output')
+            
     return ftt_model
