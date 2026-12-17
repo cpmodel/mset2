@@ -92,7 +92,7 @@ class exog_vars:
                 
                 elif path_value.endswith('.csv'):
                     # Reading csv files as DataFrame
-                    value = pd.read_csv(os.path.join(self.IO_PATH, normalize_path(path_value)), engine="python", encoding='ISO-8859-1')
+                    value = pd.read_csv(os.path.join(self.IO_PATH, normalize_path(path_value)), engine="c", encoding='ISO-8859-1')
 
                 try:
                     setattr(self, key, value)
