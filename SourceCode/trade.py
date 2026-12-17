@@ -86,8 +86,8 @@ class trade:
         
         # fill
         FD['delta_p'] = FD['delta_p'].fillna(0)
-        FD['price_index'] = pd.to_numeric(FD['price_index']).fillna(1)
-        FD['price_index_prev'] = pd.to_numeric(FD['price_index_prev']).fillna(1)
+        FD['price_index'] = FD['price_index'].fillna(1)
+        FD['price_index_prev'] = FD['price_index_prev'].fillna(1)
 
         # make nominal
         FD['total_constant'] = FD['total']
@@ -161,8 +161,8 @@ class trade:
 
         # fill
         trade_df['delta_p'] = trade_df['delta_p'].fillna(0)
-        trade_df['price_index'] = pd.to_numeric(trade_df['price_index']).fillna(1)
-        trade_df['price_index_prev'] = pd.to_numeric(trade_df['price_index_prev']).fillna(1)
+        trade_df['price_index'] = trade_df['price_index'].fillna(1)
+        trade_df['price_index_prev'] = trade_df['price_index_prev'].fillna(1)
 
         # make nominal
         trade_df['z_bp_ener_constant'] = trade_df['z_bp_ener']

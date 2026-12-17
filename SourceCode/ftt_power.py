@@ -379,10 +379,7 @@ def _apply_physical_fuel_feedback(variables, year, region_codes, growth_by_commo
                 "(%s); growth cannot create a physical fuel flow.",
                 commodity, year, ', '.join(np.asarray(region_codes)[missing_baseline]),
             )
-        flows['fuel_use'] = (
-            pd.to_numeric(flows['fuel_use']).astype(float)
-            * pd.to_numeric(flows['REG_imp'].map(growth)).astype(float)
-        )
+        flows['fuel_use'] = flows['fuel_use'] * flows['REG_imp'].map(growth).astype(float)
         flows['PROD_COMM'] = flows['PROD_COMM'].astype(int)
         flows['TRAD_COMM'] = flows['TRAD_COMM'].astype(int)
         current.update(flows.set_index(index))

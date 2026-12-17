@@ -93,13 +93,12 @@ def resolve_hyphen(df_:pd.DataFrame, col_name:str):
         dataframe with numeric hyphen cells expanded
     """    
     df = df_.copy().reset_index(drop=True)
-    df.loc[:,col_name] = df[col_name].astype(str)
+    df[col_name] = df[col_name].astype(str)
     
     if len(df) > 0:
         temp_new = df[col_name].str.extract(r"([0-9]{1,})-([0-9]{1,})", expand=False)
         new = temp_new.apply(lambda r: np.arange(int(r[0]),int(r[1])+1).tolist() if pd.notna(r[0]) else np.nan, axis=1)
-        mask = new.notna()
-        df[col_name] = new.where(mask, df[col_name]).astype(object)
+        df[col_name] = new.where(new.notna(), df[col_name])
         df = df.explode(col_name)
         df = df.astype({col_name:'str'})
 
@@ -125,12 +124,10 @@ def resolve_comma(df_:pd.DataFrame, col_name:str):
         dataframe with commas cells expanded
     """    
     df = df_.copy()
-    df.loc[:,col_name] = df[col_name].astype(str)
+    df[col_name] = df[col_name].astype(str)
     
     if len(df) > 0:
-        sel = df[col_name].str.contains(",")
-        split = df[col_name].str.split(',').astype(object)
-        df[col_name] = split.where(sel, df[col_name]).astype(object)
+        df[col_name] = df[col_name].str.split(',')
         df = df.explode(col_name)
         df = df.astype({col_name:'str'})
 
