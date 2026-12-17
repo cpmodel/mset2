@@ -177,7 +177,7 @@ class variables_table:
             # create NA for years where not present
             years = np.arange(self.model_start-3, year)
             for y in years:
-                self.data[var_name][y] = np.full_like(input_use, np.nan)
+                self.data[var_name][y] = np.full_like(input_use, np.nan, dtype=float)
             self.data[var_name][year] = input_use
 
         if var_name in self.watch:
@@ -356,8 +356,10 @@ class variables_table:
                 print_vector = [(self.data[x][y]) if (y in self.data[x].keys()) else np.full(empty.shape[0], np.nan) for x in print_]
                 year_df = empty.copy()
                 year_df['year'] = y
-                print_df = pd.DataFrame(print_vector).T
-                print_df.columns = print_
+                print_df = pd.DataFrame({
+                    name: pd.Series(values)
+                    for name, values in zip(print_, print_vector)
+                })
                 year_df = pd.concat([year_df, print_df], axis=1)
                 year_dfs.append(year_df)
 
