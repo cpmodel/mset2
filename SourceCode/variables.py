@@ -217,7 +217,7 @@ class variables_table:
         else:
             df[var_name] = input_use
         idxs = df.index.to_list()
-        input_use = df[var_name].to_numpy(copy=True)
+        input_use = df[var_name].to_numpy()
 
         # first check validation
         max_ = self.var_data[self.var_data["VAR_NAME"]==var_name]['MAX'].values[0]

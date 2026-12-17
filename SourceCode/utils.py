@@ -256,7 +256,7 @@ def MRIO_df_to_vec(df:pd.DataFrame, country_col:str, sector_col:str, value_col:s
     df_empty = df_empty.astype({'PROD_COMM':'str'})
     df_empty = df_empty.set_index(['REG_imp','PROD_COMM'])
 
-    df_empty.loc[df_.index, 'dy'] = df_[value_col].astype(float).to_numpy()
+    df_empty.loc[df_.index, 'dy'] = df_[value_col].astype(float)
 
     return df_empty['dy'].to_numpy(copy=True)
 
