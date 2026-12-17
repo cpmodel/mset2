@@ -358,7 +358,6 @@ class ener_balance:
         energy_flows_substitution['fuel_use_new'] = energy_flows_substitution['fuel_use']\
               * (1 + energy_flows_substitution['relative_change_price'] * energy_flows_substitution['relative_price_beta'])\
               * (1 + energy_flows_substitution['relative_change_output'] * energy_flows_substitution['output_beta'])
-        energy_flows_substitution['fuel_use_new'] = pd.to_numeric(energy_flows_substitution['fuel_use_new']).astype(float)
         
         # impact is in fuel intensity change
 
