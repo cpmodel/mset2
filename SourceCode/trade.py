@@ -81,12 +81,13 @@ class trade:
         # add and apply elasticity
         FD = FD.merge(self.trade_params_gdp, on=['REG_imp','TRAD_COMM'])
         FD = FD.merge(self.dynamics_price, how='left', on=['TRAD_COMM','REG_exp'])
+        dp_pre_trade = dp_pre_trade.assign(delta_p=pd.to_numeric(dp_pre_trade['delta_p']))
         FD = FD.merge(dp_pre_trade, how='left', on=["TRAD_COMM","REG_imp","REG_exp"])
         
         # fill
-        FD['delta_p'] = pd.to_numeric(FD['delta_p']).fillna(0).astype(float)
-        FD['price_index'] = pd.to_numeric(FD['price_index']).fillna(1).astype(float)
-        FD['price_index_prev'] = pd.to_numeric(FD['price_index_prev']).fillna(1).astype(float)
+        FD['delta_p'] = FD['delta_p'].fillna(0)
+        FD['price_index'] = pd.to_numeric(FD['price_index']).fillna(1)
+        FD['price_index_prev'] = pd.to_numeric(FD['price_index_prev']).fillna(1)
 
         # make nominal
         FD['total_constant'] = FD['total']
@@ -154,13 +155,14 @@ class trade:
         # first add elasticity parameters
         trade_df = trade_df.merge(self.trade_params_gdp, on=['REG_imp','TRAD_COMM'])
         # Add price changes, then price-index dynamics.
+        dp_pre_trade = dp_pre_trade.assign(delta_p=pd.to_numeric(dp_pre_trade['delta_p']))
         trade_df = trade_df.merge(dp_pre_trade, how='left', on=["TRAD_COMM","REG_imp","REG_exp"])
         trade_df = trade_df.merge(self.dynamics_price, how='left', on=['TRAD_COMM','REG_exp'])
 
         # fill
-        trade_df['delta_p'] = pd.to_numeric(trade_df['delta_p']).fillna(0).astype(float)
-        trade_df['price_index'] = pd.to_numeric(trade_df['price_index']).fillna(1).astype(float)
-        trade_df['price_index_prev'] = pd.to_numeric(trade_df['price_index_prev']).fillna(1).astype(float)
+        trade_df['delta_p'] = trade_df['delta_p'].fillna(0)
+        trade_df['price_index'] = pd.to_numeric(trade_df['price_index']).fillna(1)
+        trade_df['price_index_prev'] = pd.to_numeric(trade_df['price_index_prev']).fillna(1)
 
         # make nominal
         trade_df['z_bp_ener_constant'] = trade_df['z_bp_ener']
