@@ -137,6 +137,7 @@ class IO:
 
         # do impact
         sparse_matrix = sparse_matrix.merge(io_change_data_.astype({'TRAD_COMM':'int','PROD_COMM':'int'}),how='left', on=['REG_exp','TRAD_COMM','REG_imp','PROD_COMM'])
+        sparse_matrix['IO_coef_trade'] = sparse_matrix['IO_coef_trade'].astype(float)
         
         # replace
         sel = (~sparse_matrix['Value'].isna()) & (sparse_matrix['Type']=='replace')
