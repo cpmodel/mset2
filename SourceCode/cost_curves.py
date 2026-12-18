@@ -81,7 +81,8 @@ class cost_curves:
         io_impacts_['input_cost_change_adj'] = io_impacts_['input_cost_change'] * io_impacts_['cost_change_share']
         io_impacts_ = io_impacts_.drop(columns=['input_cost_change','cost_change_share'])
 
-        df = df.merge(io_impacts_, how='left', on=['REG_imp','PROD_COMM']).fillna(0)
+        io_impacts_ = io_impacts_[io_impacts_['input_cost_change_adj'].fillna(0) != 0]
+        df = df.merge(io_impacts_, how='inner', on=['REG_imp','PROD_COMM']).fillna(0)
 
         df = df.rename(columns={'input_cost_change_adj':'Value'})
         df['Type'] = 'rel'
