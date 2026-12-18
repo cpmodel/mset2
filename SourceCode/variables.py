@@ -151,7 +151,7 @@ class variables_table:
             # keep only relevant vars
             df = self.empty_tables[table_id]
             df = df.merge(input_[df.columns.tolist() + [var_name]], how='left').fillna(0)
-            input_use = df[var_name].values
+            input_use = df[var_name].to_numpy(copy=True)
         else:
             input_use = input_.copy()
 
@@ -177,7 +177,7 @@ class variables_table:
             # create NA for years where not present
             years = np.arange(self.model_start-3, year)
             for y in years:
-                self.data[var_name][y] = np.full_like(input_use, np.nan)
+                self.data[var_name][y] = np.full_like(input_use, np.nan, dtype=float)
             self.data[var_name][year] = input_use
 
         if var_name in self.watch:
@@ -217,7 +217,7 @@ class variables_table:
         else:
             df[var_name] = input_use
         idxs = df.index.to_list()
-        input_use = df[var_name].values
+        input_use = df[var_name].to_numpy()
 
         # first check validation
         max_ = self.var_data[self.var_data["VAR_NAME"]==var_name]['MAX'].values[0]
@@ -338,7 +338,7 @@ class variables_table:
         return pd.read_parquet(parquet_path)
 
     def generate_var_table(self, year):
-        groups_ = self.empty_tables_table[['VAR_NAME','id']].groupby(['id'])
+        groups_ = self.empty_tables_table[['VAR_NAME','id']].groupby('id')
         for k in groups_.groups.keys():
             vars_ = groups_.get_group(k)['VAR_NAME'].to_list()
 
@@ -356,8 +356,10 @@ class variables_table:
                 print_vector = [(self.data[x][y]) if (y in self.data[x].keys()) else np.full(empty.shape[0], np.nan) for x in print_]
                 year_df = empty.copy()
                 year_df['year'] = y
-                print_df = pd.DataFrame(print_vector).T
-                print_df.columns = print_
+                print_df = pd.DataFrame({
+                    name: pd.Series(values)
+                    for name, values in zip(print_, print_vector)
+                })
                 year_df = pd.concat([year_df, print_df], axis=1)
                 year_dfs.append(year_df)
 

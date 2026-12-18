@@ -227,7 +227,7 @@ class ModelRun:
         self.ftt_p_scenario = config.get('settings', 'ftt_p_scenario',
                                          fallback='S0').strip()
         # The year from which FTT investment is added to MSET investment.
-        self.ftt_p_inv_start = int(config.get('settings', 'ftt_p_inv_start', 
+        self.ftt_p_inv_start = int(config.get('settings', 'ftt_p_inv_start',
                                               fallback='2026'))
         # FTT->MSET IO channel: 'tech_matrix' (default; CEFIO matrix, every commodity touched,
         # plus employment coupling) or 'fuel_demand' (generation-derived fuel commodities only).
@@ -1139,8 +1139,9 @@ class ModelRun:
         ## GOVT revenues
         # !!! this shouldn't stay here
         if year == self.model_start:
-            DYNAMIC['government_spending_by_revenue_source'] = GOV_model.calc_initial_spending()
-            DYNAMIC['government_spending_by_revenue_source'].iloc[:,1:] = 'NA'
+            _gov_spending = GOV_model.calc_initial_spending()
+            _gov_spending[_gov_spending.columns[1:]] = 'NA'
+            DYNAMIC['government_spending_by_revenue_source'] = _gov_spending
         # govt_revenues = add_regions(DYNAMIC['government_spending_by_revenue_source'])
     
         labor_comp = Prod_cost.labor_comp.reset_index().rename(columns={'labor':'labor_comp_base'})

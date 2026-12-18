@@ -122,7 +122,7 @@ def set_electricity_demand(ftt_model, ener_base, ftt_yr_idx, region_codes):
 def set_fuel_price_changes(self, year, ftt_model, IO_model,
                             n_regions, n_techs, region_codes):
     """Set trade-weighted fuel-price changes on the FTT model after 2019.
-    
+
     Limitations:
         - Nuclear receives no fuel-price change: its fuel sector (29) is not in
           ftt_to_mindset_fuels.csv, so no trade flows are selected for it.
@@ -304,9 +304,9 @@ def _fuel_demand_growth(ftt_model, ftt_yr_idx, year, region_codes):
     efficiency = ftt_model.variables['BCET'][:, :, 12]
     converter = ftt_model.ftt_tech_fuel_converter
     titles = list(ftt_model.titles['T2TI'])
-    current = _power_fuel_demand(current_generation, efficiency, converter, 
+    current = _power_fuel_demand(current_generation, efficiency, converter,
                                 titles)
-    previous = _power_fuel_demand(previous_generation, efficiency, converter, 
+    previous = _power_fuel_demand(previous_generation, efficiency, converter,
                                 titles)
 
     growth_by_commodity = {}
@@ -379,7 +379,7 @@ def _apply_physical_fuel_feedback(variables, year, region_codes, growth_by_commo
                 "(%s); growth cannot create a physical fuel flow.",
                 commodity, year, ', '.join(np.asarray(region_codes)[missing_baseline]),
             )
-        flows['fuel_use'] = flows['fuel_use'] * flows['REG_imp'].map(growth)
+        flows['fuel_use'] = flows['fuel_use'] * flows['REG_imp'].map(growth).astype(float)
         flows['PROD_COMM'] = flows['PROD_COMM'].astype(int)
         flows['TRAD_COMM'] = flows['TRAD_COMM'].astype(int)
         current.update(flows.set_index(index))
@@ -483,11 +483,11 @@ def run_ftt_year(self, year, ftt_model, Scenario, ener_base,
             run, mutated in place.
         Scenario (SourceCode.scenario.scenario): Supplies tax_rate for carbon
             prices.
-        ener_base (pd.DataFrame): Current-year energy balance (TJ) for 
+        ener_base (pd.DataFrame): Current-year energy balance (TJ) for
             electricity demand.
         IO_model (SourceCode.InputOutput.IO): Provides IND_BASE for fuel-price
             weights.
-        model_start (int): First model year; fuel feedback is applied for later 
+        model_start (int): First model year; fuel feedback is applied for later
             years.
         model_end (int): Last model year; FTT output is pickled in this year.
 

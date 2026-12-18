@@ -97,6 +97,7 @@ class household:
         # .astype({'PROD_COMM':'str'})
         HH_elas = HH_elas.merge(price_index_.rename(columns={'REG_imp':'REG_exp','PROD_COMM':'TRAD_COMM'}), how='left', on=['REG_exp','TRAD_COMM'])
         # then calculate tax price hike
+        HH_elas['emission_cost'] = pd.to_numeric(HH_elas['emission_cost'])
         HH_elas['VIPA_nominal'] = HH_elas['VIPA'] * HH_elas['price_index']
         HH_elas['delta_tax_hh'] = np.nan_to_num(HH_elas['emission_cost'] / HH_elas['VIPA_nominal'], nan=0)
         # limit to max 0-300%
@@ -180,7 +181,7 @@ class household:
 
         # Compute new demands assuming constant product and origin country structure
         dHH["delta_y_price"] = dHH["VIPA_op_eff"] * dHH["VIPA"] / dHH["VIPA_prod"]
-        dHH["delta_y_inc"] = dHH["VIPA_inc_eff"] * dHH["VIPA"] / dHH["VIPA_prod"]
+        dHH["delta_y_inc"] = dHH["VIPA_inc_eff"].astype(float) * dHH["VIPA"] / dHH["VIPA_prod"]
         
         # add exog
         hh_exog = self.common['hh_exog'].copy().rename(columns={'dy':'dy_exog'})
@@ -224,7 +225,7 @@ class household:
 
         # Compute new demands assuming constant product and origin country structure
         dHH["delta_y_price"] = dHH["VIPA_op_eff"] * dHH["VIPA"] / dHH["VIPA_prod"]
-        dHH["delta_y_inc"] = dHH["VIPA_inc_eff"] * dHH["VIPA"] / dHH["VIPA_prod"]
+        dHH["delta_y_inc"] = dHH["VIPA_inc_eff"].astype(float) * dHH["VIPA"] / dHH["VIPA_prod"]
         dHH["delta_y_save"] = dHH["VIPA_save_eff"].astype("float64") * dHH["VIPA"] / dHH["VIPA_prod"]
         
         dHH = dHH.set_index(['REG_imp', 'REG_exp', 'TRAD_COMM'])
