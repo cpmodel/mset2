@@ -249,7 +249,7 @@ def MRIO_df_to_vec(df:pd.DataFrame, country_col:str, sector_col:str, value_col:s
         'REG_imp': np.repeat(countries_inorder, len(sectors_inorder)),
         'PROD_COMM': np.tile(sectors_inorder, len(countries_inorder))
     })
-    df_empty['dy'] = default_value
+    df_empty['dy'] = float(default_value)
     df_empty = df_empty.astype({'PROD_COMM':'str'})
     df_empty = df_empty.set_index(['REG_imp','PROD_COMM'])
 
