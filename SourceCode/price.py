@@ -210,7 +210,7 @@ class price:
         # adds delta_p
         mrio = mrio.merge(cbam_incidence.astype({'TRAD_COMM':'int','PROD_COMM':'int'}), how='left', on=['REG_imp','REG_exp','TRAD_COMM','PROD_COMM']).fillna(0)
         mrio = mrio.merge(price_index.rename(columns={'REG_imp':'REG_exp','PROD_COMM':'TRAD_COMM'}), how='left', on=['REG_exp','TRAD_COMM'])
-        mrio['delta_cbam'] = np.nan_to_num(mrio['cbam_cost'] / (mrio['z_bp_ener'] * mrio['price_index']), nan=0.0, posinf=0.0, neginf=0.0)
+        mrio['delta_cbam'] = np.nan_to_num(pd.to_numeric(mrio['cbam_cost']) / (mrio['z_bp_ener'] * mrio['price_index']), nan=0.0, posinf=0.0, neginf=0.0)
 
         # in theory this DOES NOT CHANGE anything
         mrio = mrio.groupby(['REG_imp','REG_exp','TRAD_COMM']).agg({'delta_p':'mean','delta_cbam':'mean'}).reset_index()

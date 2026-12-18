@@ -350,6 +350,7 @@ class ener_balance:
         # use price index to calculate relative price change
         energy_flows_substitution['relative_change_price'] = (1 + energy_flows_substitution['delta_price_yoy_avg_fuel']) / (1 + energy_flows_substitution['delta_price_yoy_avg']) - 1.0
         energy_flows_substitution['relative_change_output'] = energy_flows_substitution['q_base'] / energy_flows_substitution['q_prev'] - 1.0
+        energy_flows_substitution['relative_change_price'] = pd.to_numeric(energy_flows_substitution['relative_change_price'])
 
         #### TJ
         energy_flows_substitution['fuel_use_new'] = energy_flows_substitution['fuel_use']\
@@ -388,7 +389,7 @@ class ener_balance:
 
         before = energy_flows_substitution['fuel_use_per_sector_before']
         after = energy_flows_substitution['fuel_use_per_sector_after']
-        after_eff = energy_flows_substitution['fuel_use_per_sector_after_efficiency']
+        after_eff = pd.to_numeric(energy_flows_substitution['fuel_use_per_sector_after_efficiency'])
 
         # ? we assume that everything changes the same, due to efficiency at this point
         # ? fuel_use_per_sector_delta - fuel_use_per_sector_before ---> efficiency change (1net change)

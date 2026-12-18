@@ -137,14 +137,16 @@ class IO:
 
         # do impact
         sparse_matrix = sparse_matrix.merge(io_change_data_.astype({'TRAD_COMM':'int','PROD_COMM':'int'}),how='left', on=['REG_exp','TRAD_COMM','REG_imp','PROD_COMM'])
+        sparse_matrix['IO_coef_trade'] = sparse_matrix['IO_coef_trade'].astype(float)
         
         # replace
         sel = (~sparse_matrix['Value'].isna()) & (sparse_matrix['Type']=='replace')
-        sparse_matrix.loc[sel,'IO_coef_trade'] = sparse_matrix.loc[sel,'Value']
+        sparse_matrix.loc[sel,'IO_coef_trade'] = sparse_matrix.loc[sel,'Value'].astype(float)
 
         # percentage
         sel = (~sparse_matrix['Value'].isna()) & (sparse_matrix['Type']=='rel')
-        sparse_matrix.loc[sel,'IO_coef_trade'] = sparse_matrix.loc[sel, 'IO_coef_trade'] * (1 + sparse_matrix.loc[sel, 'Value'])
+        change = pd.to_numeric(sparse_matrix.loc[sel, 'Value'])
+        sparse_matrix.loc[sel,'IO_coef_trade'] = (sparse_matrix.loc[sel, 'IO_coef_trade'] * (1 + change)).astype(float)
 
         # max IO_coef_trade per column
         sparse_matrix['IO_coef_col_total'] = sparse_matrix.groupby(['REG_imp','PROD_COMM'])['IO_coef_trade'].transform('sum')
